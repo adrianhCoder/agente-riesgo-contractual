@@ -1,0 +1,31 @@
+# Parámetros por modelo y precios para estimar el costo de cada solicitud.
+# Cambiar de modelo: LLM_ANALISTA / LLM_PLANIFICADOR / LLM_RESPALDO en .env ("proveedor:modelo").
+# Un modelo nuevo solo necesita (opcionalmente) sus parámetros y su precio aquí.
+
+modelos:
+  # Gemini 3.x Flash usa muestreo fijo: no acepta temperature; el razonamiento se ajusta con reasoning_effort.
+  gemini-3.8-flash:
+    reasoning_effort: low
+  gemini-3.1-flash-lite:
+    temperature: 0
+    reasoning_effort: minimal
+  gemini-2.5-flash-lite:
+    temperature: 0
+    thinking_budget: 0
+  # Claude Sonnet 5.5 / Haiku 5.5: no aceptan temperature distinto del predeterminado.
+  claude-sonnet-5-5:
+    max_tokens: 8000
+  claude-haiku-5-5:
+    max_tokens: 8000
+
+# USD por millón de tokens (salida incluye tokens de razonamiento).
+# Verificado el 2026-12-08: aistudio.google.com/docs/pricing (Gemini, nivel de pago estándar)
+# y la tabla de modelos de Anthropic. Gemini 3.8 Flash: tarifa introductoria hasta 2026-12-31
+# (desde 2027-01-01: 1.50 / 7.50).
+precios_usd_por_millon:
+  gemini-3.8-flash: {entrada: 0.75, salida: 3.75}
+  gemini-3.1-flash-lite: {entrada: 0.25, salida: 1.50}
+  gemini-2.5-flash-lite: {entrada: 0.10, salida: 0.40}
+  gemini-embedding-001: {entrada: 0.15, salida: 0.0}
+  claude-sonnet-5-5: {entrada: 2.00, salida: 10.00}
+  claude-haiku-5-5: {entrada: 0.10, salida: 0.50}

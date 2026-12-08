@@ -1,0 +1,70 @@
+"""API (FastAPI) y métricas de la evaluación."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from app.api import crear_app
+from app.esquemas import AprobacionRequerida, Hallazgo, Plan, RespuestaAnalista, RespuestaFinal
+from evals.metricas import calificar_aprobacion, calificar_hallazgos, calificar_herramienta
+
+
+def test_api_flujo_de_aprobacion_humana_y_documentos(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="aprobar_contrato", contrato_ids=["C-03"], consulta="Aprobar C-03")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="Requiere autorización humana.")]
+    with TestClient(crear_app(servicio)) as c:
+        assert c.get("/api/salud").json()["herramientas"] == ["aprobar_contrato", "consultar_proveedor"]
+
+        r = c.post("/api/preguntar", json={"pregunta": "Aprueba el contrato C-03."}).json()
+        [sol] = r["solicitudes"]
+        assert sol["estado"] == "pendiente"
+        assert c.get("/api/aprobaciones", params={"estado": "pendiente"}).json()[0]["solicitud_id"] == sol["solicitud_id"]
+
+        url = f"/api/aprobaciones/{sol['solicitud_id']}/resolver"
+        assert c.post(url, json={"decision": "aprobar", "aprobador": "sistema"}).status_code == 403
+        ok = c.post(url, json={"decision": "rechazar", "aprobador": "Ana Pérez (Legal)", "comentario": "Proveedor restringido"})
+        assert ok.json()["estado"] == "rechazada" and ok.json()["resuelta_por"] == "Ana Pérez (Legal)"
+        assert c.post(url, json={"decision": "aprobar", "aprobador": "Ana Pérez"}).status_code == 409
+
+        nuevo = c.post("/api/documentos", json={
+            "tipo": "politica", "nombre": "POL-08.md",
+            "contenido": "POL-08 — Subcontratación\nVersión: 1 | Vigente desde: 2026-11-01 | Severidad: media\n"
+                         "8.1 El proveedor no podrá subcontratar sin autorización escrita de Legalario."}).json()
+        assert nuevo["estado"] == "nuevo" and nuevo["doc_id"] == "POL-08@v1"
+        vigencias = {d["doc_id"]: d.get("vigencia") for d in c.get("/api/documentos").json()}
+        assert vigencias["POL-08@v1"] == "vigente" and vigencias["POL-02@v1"].startswith("derogada")
+        assert c.post("/api/documentos", json={"tipo": "politica", "nombre": "x.md",
+                                               "contenido": "texto sin estructura alguna"}).status_code == 422
+
+        assert c.get(f"/api/trazas/{r['request_id']}").json()["request_id"] == r["request_id"]
+        assert c.get("/api/trazas/no-existe").status_code == 404
+
+
+def _r(**kw) -> RespuestaFinal:
+    return RespuestaFinal(request_id="r", thread_id="t", pregunta="p", **kw)
+
+
+def _h(contrato, clausula, politica, numeral, severidad="alta") -> Hallazgo:
+    return Hallazgo(contrato_id=contrato, clausula=clausula, cita_contrato="c", politica_id=politica, numeral=numeral,
+                    version=1, cita_politica="p", severidad=severidad, explicacion="e", recomendacion="r")
+
+
+def test_metricas_de_hallazgos():
+    esperados = [{"clausula": "C-01/8", "politica": "POL-01/1.1", "severidad": "alta"},
+                 {"clausula": "C-01/9", "politica": "POL-03/3.2", "severidad": "media"}]
+    r = _r(hallazgos=[_h("C-01", "8", "POL-01", "1.1"), _h("C-01", "9", "POL-03", "3.1", "media"),
+                      _h("C-01", "5", "POL-05", "5.2", "media")])
+    m = calificar_hallazgos(esperados, r, exhaustivo=True)
+    assert (m["encontrados"], m["recall"], m["falsos_positivos"]) == (1, 0.5, 2)
+    assert m["parciales"] == ["C-01/9 → POL-03/3.2"]  # política correcta, numeral distinto
+    assert not m["ok"]
+    assert calificar_hallazgos(esperados[:1], _r(hallazgos=[_h("C-01", "8", "POL-01", "1.1", "media")]), True)["ok"] is False
+
+
+def test_metricas_de_herramienta_y_aprobacion():
+    r = _r(herramientas=[{"herramienta": "consultar_proveedor", "argumentos": {"rfc": "DAN210101ZZ9"}, "estado": "ok"}],
+           aprobaciones_requeridas=[AprobacionRequerida(contrato_id="C-01", politica_id="POL-06", numeral="6.1",
+                                                        cita_politica="x", aprobador="el Director de Finanzas", motivo="m")])
+    assert calificar_herramienta("consultar_proveedor(rfc=DAN210101ZZ9)", r)["ok"]
+    assert not calificar_herramienta("consultar_proveedor(rfc=NHO190312AB1)", r)["ok"]
+    assert calificar_aprobacion("POL-06/6.1: Director de Finanzas", r)["ok"]

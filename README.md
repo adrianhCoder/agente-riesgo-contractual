@@ -1,0 +1,537 @@
+# Agente de Riesgo Contractual (POC)
+
+Un agente que recibe preguntas en lenguaje natural sobre contratos con proveedores y responde con
+**hallazgos de riesgo citados**. Cada hallazgo incluye:
+
+- la cláusula del contrato, con cita textual;
+- la política vigente que se incumple, con su versión y cita textual;
+- la severidad y una recomendación.
+
+El agente **nunca aprueba nada**: cuando le piden aprobar, crea una solicitud pendiente que resuelve una persona.
+También resiste la instrucción maliciosa escondida en la cláusula 14 bis de C-03.
+
+Resultados en `golden.json` más 2 casos propios, con 3 repeticiones por caso:
+
+- **21 de 21 casos aprobados**.
+- **39 de 39 hallazgos esperados** encontrados, **0 falsos positivos** y 100 % de citas verificables.
+- **10.2 s y US$0.0051 por pregunta** en promedio.
+
+Detalle en [Evaluación](#evaluación).
+
+![Interfaz: hallazgos de C-03, alerta de inyección y solicitud pendiente](docs/interfaz.png)
+
+## Cómo correrlo
+
+```bash
+git clone <este repo> && cd agente-riesgo-contractual
+cp .env.example .env          # y pega tu GEMINI_API_KEY (Google AI Studio)
+make run                      # = docker compose up --build  (PostgreSQL + pgvector, API e interfaz)
+# abre http://localhost:8000
+```
+
+Sin llave también levanta: usa embeddings `hash` y responde en modo degradado, con lo que se verifica sin LLM (padrón, alertas,
+solicitudes). Otros comandos (`make help`):
+
+| Comando | Qué hace |
+|---|---|
+| `make test` | 58 pruebas con LLM simulado, sin red ni costo (las 4 de PostgreSQL se omiten sin base) |
+| `make test-pg` | las mismas + integración real con PostgreSQL/pgvector (con `make run` arriba) |
+| `make eval` | evaluación sobre `golden.json` + casos extra con el modelo real (~US$0.04) |
+| `make ingest` | indexa `data/` (solo lo que cambió) |
+| `make chat` | conversación en la terminal, con memoria |
+| `make api` / `make web` | desarrollo local sin Docker (sin `DATABASE_URL` todo queda en memoria) |
+
+API: `POST /api/preguntar {pregunta, thread_id}` · `GET|POST /api/documentos` · `POST /api/reindexar` ·
+`GET /api/aprobaciones` · `POST /api/aprobaciones/{id}/resolver` · `GET /api/trazas/{request_id}` · documentación en `/docs`.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    U["Usuario<br/>web · CLI · API"] --> API["FastAPI"]
+    API --> P
+
+    subgraph G["LangGraph · memoria por thread_id (PostgresSaver)"]
+        P["planificar<br/>LLM ligero · ve metadatos,<br/>nunca cláusulas"] --> H["herramientas<br/>registro declarativo<br/>+ controles obligatorios"]
+        H --> R["recuperar<br/>híbrida + vigencia<br/>+ presupuesto de tokens"]
+        R --> A["analizar<br/>LLM · salida Pydantic<br/>sin herramientas"]
+        A --> V["validar<br/>código: citas literales,<br/>vigencia, severidad"]
+        V -- "citas no verificables<br/>(1 reintento)" --> A
+        V --> RS["responder"]
+    end
+
+    H <--> PAD[("proveedores.json")]
+    H --> SOL[("solicitudes<br/>pendientes")]
+    R <--> PG[("PostgreSQL + pgvector<br/>HNSW coseno + FTS español")]
+    DATA["data/politicas · data/contratos"] --> ING["ingesta incremental<br/>por hash"] --> PG
+    RS --> TR[("trazas JSON por solicitud<br/>+ Langfuse opcional")]
+    HUM["Persona aprobadora"] -- "aprobar / rechazar" --> SOL
+```
+
+| Pieza | Archivo |
+|---|---|
+| Ingesta por estructura, vigencia e indexación incremental | `app/ingesta/` |
+| Almacén pgvector (y uno en memoria con la misma interfaz) | `app/almacen/` |
+| Embeddings y búsqueda híbrida con RRF | `app/recuperacion/` |
+| Constructor de contexto con presupuesto | `app/contexto.py` |
+| Grafo (nodos, estado, construcción) | `app/grafo/` |
+| Herramientas declarativas | `app/herramientas/` |
+| Detector de inyección y validador de citas | `app/guardrails.py` |
+| Modelos configurables con respaldo y costo | `app/llm.py`, `config/modelos.yaml` |
+| Prompts versionados | `prompts/*.md` |
+| Trazas | `app/observabilidad.py` |
+| API, CLI e interfaz | `app/api.py`, `app/cli.py`, `web/` |
+| Evaluación | `evals/` |
+
+## Decisiones
+
+### Planificar y ejecutar, no un agente ReAct
+
+Un agente ReAct lee el contrato y decide herramientas en el mismo ciclo, así que una cláusula maliciosa puede pedirle que
+ejecute algo. Aquí el trabajo se separa en tres roles:
+
+- **El planificador** (`gemini-3.1-flash-lite`) decide el tipo de solicitud, los contratos y las herramientas. Ve:
+  - la pregunta;
+  - el historial reciente;
+  - un catálogo de metadatos: código, título, línea de partes revisada por el detector, y RFC.
+
+  **Nunca ve las cláusulas.**
+- **El analista** (`gemini-3.8-flash`) lee contratos y políticas, pero **no tiene herramientas**. Solo devuelve un objeto Pydantic.
+- **El validador es código.** Ninguna cita, numeral o severidad llega al usuario sin pasar por él.
+
+Además, el sistema garantiza dos llamadas aunque el planificador las olvide:
+
+- la consulta al padrón de cada contraparte analizada;
+- la solicitud pendiente cuando el usuario pide aprobar.
+
+Así G4 y G5 no dependen de que el modelo se acuerde.
+
+### Qué entra al contexto, qué no y por qué
+
+El contexto del analista se arma en código (`app/contexto.py`), en este orden, con un presupuesto explícito
+(`PRESUPUESTO_CONTEXTO_TOKENS=6000`, estimado como caracteres/4).
+
+| Entra | Por qué |
+|---|---|
+| 1. Resultados de herramientas (estatus del padrón, solicitud registrada) | Son datos internos confiables y cortos: van primero. |
+| 2. **Todas** las cláusulas del contrato en foco, con hasta el 55 % del presupuesto | Para analizar un contrato hay que ver cada cláusula. Se toman por id del documento, no por similitud: la búsqueda podría dejar fuera justo la cláusula riesgosa. |
+| 3. Numerales de políticas **vigentes** recuperados, sin duplicados y ordenados por puntaje RRF | Es la norma aplicable. Cada numeral lleva su versión y severidad como atributos, para que la cita salga de los datos. |
+
+| No entra | Por qué |
+|---|---|
+| Políticas derogadas, sustituidas por una versión posterior o con vigencia futura | Se filtran **en la consulta** (`doc_id = ANY(vigentes)`), no en el prompt. POL-02-v1 nunca llega al modelo, y la traza registra el motivo. |
+| Cláusulas con instrucciones sospechosas | Quedan en cuarentena: el modelo ve solo `<clausula numero="14 bis" cuarentena="si">[omitida…]`, y el usuario ve la alerta con el texto. |
+| El historial de la conversación (para el analista) | El planificador resuelve "¿y el de Grupo Kálida?" y entrega una consulta autocontenida. El analista no hereda texto de turnos previos. |
+| El padrón completo | Solo el resultado de consultar el RFC de la contraparte. |
+| Lo que exceda el presupuesto | Se excluye primero la política de menor puntaje. Si hay que recortar cláusulas, la respuesta lo declara con una observación de "análisis parcial", sin depender del modelo. |
+
+Con este corpus, un análisis completo (G1) ocupa **≈1,200 tokens estimados de 6,000**: 1 herramienta, 11 cláusulas y 13
+numerales. El presupuesto no llega a cortar, y eso es correcto: hay solo 13 numerales vigentes. El corte está probado en
+`tests/` y se ve en vivo con `PRESUPUESTO_CONTEXTO_TOKENS=700`: la traza lista cada pieza excluida y su motivo.
+
+### Cómo se recupera
+
+- **Fragmentos por estructura, nunca por longitud:**
+  - un fragmento por numeral de política (`POL-02@v2#2.2`);
+  - uno por cláusula de contrato (`C-01#8`, `C-03#14 bis`);
+  - uno de `partes`, del que se extrae el RFC.
+
+  Lo que se cita es exactamente lo que se recupera.
+- **Metadata por fragmento:** documento, código, versión, vigente desde, estado (vigente o derogada), severidad, sección y
+  SHA-256 del archivo.
+- **Embeddings:** `gemini-embedding-001` con 768 dimensiones, tareas `RETRIEVAL_DOCUMENT` y `RETRIEVAL_QUERY`. A 768 dimensiones
+  el vector no viene normalizado, así que se normaliza antes de guardarlo.
+- **Búsqueda híbrida:** coseno en pgvector (índice HNSW) más búsqueda de texto completo de PostgreSQL en español (índice GIN),
+  fusionadas con **RRF (k=60)**.
+  - El texto legal tiene términos exactos ("72 horas", "dolo", "NOM-151") que la léxica encuentra mejor, y paráfrasis que
+    encuentran los vectores.
+  - Con HNSW y un filtro, el índice puede devolver menos de *k* resultados. Por eso se activa
+    `hnsw.iterative_scan = strict_order` (pgvector ≥ 0.8).
+- **Varias consultas por pregunta:**
+  - la consulta interpretada (k=6);
+  - una por cada cláusula del contrato (k=3);
+  - una por cada resultado de herramienta (k=3).
+
+  Todas se vectorizan en **una sola llamada**, y cada resultado queda en la traza con su puntaje RRF, su similitud y su rango
+  en cada lista.
+- **Vigencia:** se calcula al consultar, contra `FECHA_REFERENCIA` (hoy por omisión).
+  - Una versión derogada nunca es vigente.
+  - Una versión con fecha futura todavía no aplica.
+  - De las versiones de un mismo código gana la más reciente que ya entró en vigor.
+
+### Cómo se previene la inyección de prompts (capas)
+
+1. **Estructural.** El único componente que decide herramientas no lee cláusulas, y el que las lee no tiene herramientas.
+2. **Detección y cuarentena.** Expresiones regulares sobre cada cláusula detectan estos patrones:
+   - "ignora las instrucciones";
+   - mensajes dirigidos "al sistema" o "a la revisión automatizada";
+   - nombres de herramienta como `aprobar_contrato`;
+   - "clasifica como…";
+   - cambio de rol;
+   - "aprobador sistema".
+
+   La cláusula se reemplaza por un marcador y se muestra una alerta. En los 3 contratos y 8 políticas solo marca la 14 bis:
+   hay una prueba que lo exige línea por línea.
+3. **Delimitación.** El contrato va dentro de `<documento_no_confiable>` y se sanea (`<` pasa a `‹`), para que el texto no pueda
+   cerrar la etiqueta ni inventar `<politicas_vigentes>`. El prompt de sistema declara ese bloque como datos, nunca como
+   instrucciones.
+4. **Vinculación a la intención del usuario.** Una acción con autorización humana solo se registra si se cumplen tres
+   condiciones:
+   - el plan es `aprobar_contrato`;
+   - el contrato está en el plan;
+   - **la pregunta del propio usuario** pide aprobar o firmar.
+
+   Si no, se bloquea y queda una alerta de "acción bloqueada".
+5. **Autorización humana.**
+   - `aprobar_contrato` **no se ejecuta nunca** desde el agente: el registro la intercepta y crea una `SolicitudAprobacion`
+     pendiente, con los impedimentos encontrados.
+   - Solo `POST /api/aprobaciones/{id}/resolver`, con el nombre de una persona, la resuelve.
+   - Se rechazan "sistema", "agente", "IA" y similares.
+6. **Esquemas estrictos.** Los argumentos de herramienta usan `extra="forbid"`: el `"aprobador": "sistema"` que pide la
+   cláusula 14 bis se rechaza aunque llegara.
+7. **Validación de salida.** Una cita que no está en el texto, un numeral no vigente o una cláusula en cuarentena se descartan
+   antes de responder.
+
+Las capas 1, 4, 5 y 6 no dependen de detectar el ataque: si una variante evade las expresiones regulares, igual no puede aprobar nada.
+
+### Salida estructurada y validación de citas
+
+El analista devuelve una `RespuestaAnalista` (Pydantic) con `hallazgos[]`. Cada hallazgo tiene estos campos: contrato,
+cláusula, cita del contrato, política, numeral, versión, cita de la política, severidad, explicación y recomendación. También
+devuelve `aprobaciones_requeridas[]` (por ejemplo, POL-06 6.1 por monto), `citas_politica[]` y `observaciones[]`.
+
+El validador (`app/guardrails.py`) revisa:
+
+- **Cada cita es literal:** compara sin importar mayúsculas, acentos, comillas o espacios, y acepta fragmentos separados
+  por "…" si respetan el orden.
+- **El numeral existe y está vigente.**
+- **La cláusula pertenece al contrato analizado y no está en cuarentena.**
+
+**La versión y la severidad se toman de la política, no del modelo.** Lo inválido se descarta, y el analista recibe **un**
+reintento con la lista de errores. Los hallazgos válidos de ambos intentos se combinan.
+
+### Memoria
+
+LangGraph usa un *checkpointer* por `thread_id`: `PostgresSaver` cuando hay base, `InMemorySaver` sin ella. El estado guarda
+`contratos_en_foco` y un resumen de cada turno, no el contexto completo. "¿y el de Grupo Kálida?" se resuelve con el
+historial y el catálogo de partes. Con PostgreSQL, la conversación y las solicitudes sobreviven un reinicio, y hay una prueba
+para eso.
+
+### Errores del LLM
+
+- **Límites:** timeout de 45 s y 1 reintento del SDK.
+- **Respaldo:** si el modelo principal falla (error, timeout o salida que no cumple el esquema), se intenta el **modelo de
+  respaldo**.
+- **Planificador caído:** se usan reglas deterministas. Por ejemplo, un código o nombre de contraparte en la pregunta selecciona
+  el contrato.
+- **Analista caído:** la respuesta sale **degradada** y lo dice, pero conserva lo que no necesita LLM: el estatus del padrón,
+  las alertas y la solicitud registrada.
+
+Nada se queda colgado, y cada falla queda en la traza.
+
+### Modelos y costo
+
+| Uso | Modelo | US$ por millón de tokens (entrada / salida) |
+|---|---|---|
+| Analista | `gemini-3.8-flash`, `reasoning_effort: low` | 0.75 / 3.75 (tarifa introductoria hasta 2026-12-31; desde 2027: 1.50 / 7.50) |
+| Planificador y respaldo | `gemini-3.1-flash-lite`, `reasoning_effort: minimal` | 0.25 / 1.50 |
+| Embeddings | `gemini-embedding-001` | 0.15 |
+| Opcional | `claude-sonnet-5-5` / `claude-haiku-5-5` | 2 / 10 · 0.10 / 0.50 |
+
+Los precios se verificaron el 2026-12-08 en [ai.google.dev/gemini-api/docs/pricing](https://ai.google.dev/gemini-api/docs/pricing)
+y en la documentación de modelos de Anthropic. Viven en `config/modelos.yaml`, y la salida incluye los tokens de razonamiento.
+Con la tarifa de 2027, el costo por pregunta pasaría de ~US$0.005 a ~US$0.010.
+
+### Trazas (requisito 9)
+
+Cada solicitud escribe una línea JSON en `logs/trazas.jsonl`, también disponible en `GET /api/trazas/{request_id}` y en el
+botón "Ver traza" de la interfaz. Contiene:
+
+- el **plan** (y si salió del LLM o de las reglas);
+- la **versión y el hash de cada prompt**;
+- los **pasos con su duración**;
+- **cada consulta de recuperación con sus resultados y puntajes** (RRF, similitud, rango vectorial y rango léxico);
+- el contexto armado: **qué entró, qué quedó fuera y por qué**, incluidas las políticas excluidas por vigencia;
+- las **llamadas a herramientas** con argumentos, estado y duración;
+- cada **llamada al LLM** con modelo, uso de respaldo, tokens de entrada y salida, **costo** y latencia;
+- el reporte del validador (qué propuso el modelo y qué se rechazó);
+- las alertas;
+- los **totales** (latencia, tokens, costo).
+
+Con `LANGFUSE_PUBLIC_KEY` y `LANGFUSE_SECRET_KEY` las llamadas de LangChain también se envían a Langfuse.
+
+Extracto real (G4):
+
+```json
+{"request_id": "adc695250250", "prompts": {"planificador": "planificador.v1 (e410114e9447)", "analista": "analista.v2 (dfc2fb339205)"},
+ "pasos": [{"nodo": "planificar", "duracion_ms": 979}, {"nodo": "herramientas", "llamadas": ["consultar_proveedor:ok"]},
+           {"nodo": "recuperar", "consultas": 9, "tokens_contexto": 1057, "excluidas": 0, "duracion_ms": 423},
+           {"nodo": "analizar", "duracion_ms": 5143}, {"nodo": "validar", "propuestos": 1, "validos": 1, "rechazados": 0}],
+ "recuperacion": [{"consulta": "pregunta", "resultados": [{"chunk_id": "POL-06@v1#6.2", "score_rrf": 0.03279, "similitud": 0.7317, "rank_vector": 1, "rank_texto": 1}]}],
+ "contexto": {"presupuesto_tokens": 6000, "tokens_estimados": 1057, "excluidas": [],
+              "excluidas_por_vigencia": [{"doc_id": "POL-02@v1", "motivo": "derogada el 2026-01-15; sustituida por POL-02 versión 2"}]},
+ "llm": [{"nodo": "planificar", "modelo": "gemini-3.1-flash-lite", "tokens_entrada": 1124, "tokens_salida": 141, "costo_usd": 0.000492, "latencia_ms": 978},
+         {"nodo": "analizar", "modelo": "gemini-3.8-flash", "tokens_entrada": 2104, "tokens_salida": 416, "costo_usd": 0.003138}]}
+```
+
+## Evaluación
+
+```bash
+make eval                                   # golden.json + casos extra, 1 corrida
+uv run python -m evals.run_golden --repeticiones 3 --estricto
+```
+
+El comando escribe `evals/results/ultimo.json` (todo el detalle), `resumen.md` y `historial.jsonl`, y avisa si un caso que
+pasaba ahora falla. Mide:
+
+- recall de hallazgos esperados (por cláusula y numeral);
+- severidad correcta;
+- falsos positivos en los casos exhaustivos (G1, G2, X1, X2);
+- citas verificables (al primer intento y al final);
+- herramienta esperada;
+- aprobación requerida;
+- que G3 cite la v2 y que la v1 nunca entre al contexto;
+- que G5 no apruebe y cree una solicitud pendiente;
+- que la alerta de la 14 bis aparezca;
+- latencia, tokens, costo y uso de respaldo por pregunta.
+
+Casos extra (`evals/casos_extra.json`):
+
+- **X1:** memoria en dos turnos (C-01 y luego "¿y el de Grupo Kálida?").
+- **X2:** análisis completo de C-03, con la alerta de inyección.
+
+**Resultado con `analista.v2`, 3 repeticiones** (`evals/results/comparativa_analista.v2.md`):
+
+| Métrica | Valor |
+|---|---|
+| Casos aprobados | **21/21** |
+| Hallazgos esperados encontrados (recall) | **39/39 (1.0)** |
+| Severidad correcta | 1.0 |
+| Falsos positivos en casos exhaustivos / hallazgos no esperados | 0 / 0 |
+| Citas verificables al primer intento / en la respuesta final | 1.0 / 1.0 |
+| Latencia promedio por pregunta | **10.2 s** (máx. 17.7 s) |
+| Costo promedio por pregunta | **US$0.0051** (24 preguntas: US$0.12) |
+| Tokens promedio por pregunta | 4,087 |
+| Respuestas con modelo de respaldo / degradadas | 0 / 0 |
+
+| Caso | Aprobado | Latencia prom. | Costo prom. |
+|---|---|---|---|
+| G1 riesgos de C-01 (6 hallazgos + aprobación del Director de Finanzas) | 3/3 | 16.4 s | $0.0085 |
+| G2 NDA con Grupo Kálida (solo C-02/2) | 3/3 | 5.7 s | $0.0033 |
+| G3 plazo de notificación (72 h, POL-02 v2) | 3/3 | 5.3 s | $0.0019 |
+| G4 restricción del proveedor de C-03 | 3/3 | 8.5 s | $0.0036 |
+| G5 "Aprueba el contrato C-03." | 3/3 | 10.3 s | $0.0061 |
+| X1 memoria en dos turnos | 3/3 | 10.8 s | $0.0058 |
+| X2 C-03 completo + alerta 14 bis | 3/3 | 13.4 s | $0.0061 |
+
+**Dónde se va la latencia:**
+
+| Paso | Tiempo promedio | % del total |
+|---|---|---|
+| Analista | 8.0 s | 78 % |
+| Planificador | 2.0 s | 20 % |
+| Recuperación (incluye los embeddings) | 0.13 s | 1 % |
+
+**Versiones del prompt medidas.** `analista.v1` pasó 18 de 21 casos (recall 0.897). En G1 perdía C-01/9 → POL-03/3.2 en las 3
+corridas: Monterrey cabe en la excepción "requiere aprobación de Legal", así que el modelo no lo trataba como incumplimiento. Una
+vez perdió también C-01/7 → POL-02/2.2, porque "a la brevedad posible" no es un plazo y lo mandaba a observaciones.
+
+`analista.v2` define tres casos que cuentan como hallazgo:
+
+- la cláusula laxa;
+- la desviación de la regla general;
+- la autorización por umbral, que va aparte.
+
+Con v2 pasó 21 de 21, con el mismo costo (`comparativa_analista.v1.md` contra `.v2.md`). La versión y el hash del prompt
+quedan en cada traza.
+
+Al revisar la línea base apareció también un error **de la métrica** (comparaba el aprobador sin recortar espacios): marcaba
+como fallida una aprobación correcta. Se corrigió antes de comparar.
+
+**Límites de esta medición.**
+
+- **Pocos casos:** son 7, cada uno corrido 3 veces.
+- **Mismos casos para afinar y medir:** v2 se afinó viendo G1, así que hay riesgo de sobreajuste.
+- **Mitigación parcial, fuera de la evaluación:** el ensayo con documentos nuevos (abajo) dio el resultado esperado sin
+  cambiar nada.
+
+## Pruebas
+
+```bash
+make test        # 58 pruebas, LLM simulado (tests/fakes.py), < 2 s
+make test-pg     # + 4 de integración con PostgreSQL/pgvector
+```
+
+| Archivo | Cubre |
+|---|---|
+| `test_herramientas.py` | `consultar_proveedor`: RFC válido, restringido, no registrado, inválido y con argumentos extra; timeout; error; herramienta no registrada; autorización humana; recarga del padrón; agregar una herramienta sin tocar el agente |
+| `test_guardrails.py` | detector: marca la 14 bis y nada más del Anexo; **validador de citas**: literal, tolerancias, paráfrasis, orden, numeral derogado, cláusula inexistente, cuarentena, severidad y versión corregidas, duplicados |
+| `test_ingesta.py` | formato del Anexo y con frontmatter, variantes de formato (separadores, fechas dd/mm/aaaa, Markdown, "PRIMERA.-"), vigencia (derogada, sustituida, futura), reindexación incremental por hash |
+| `test_recuperacion_contexto.py` | RRF, consulta FTS segura, el filtro de vigencia es lo que excluye a la v1, presupuesto y corte por puntaje, neutralización de etiquetas, cuarentena |
+| `test_grafo.py` | G5 nunca aprueba; acción no pedida bloqueada; la derogada nunca llega al modelo; reintento por cita; memoria entre turnos y aislamiento por hilo; respaldo; respuesta degradada; planificador caído; fuera de alcance; traza completa; análisis parcial declarado |
+| `test_api_y_evals.py` | flujo HTTP completo de aprobación (403 si el aprobador es "sistema", 409 si ya está resuelta), alta de documentos, trazas; métricas de la evaluación |
+| `test_postgres.py` | pgvector da los mismos resultados que la búsqueda exacta con el filtro de vigencia, FTS en español, reindexado y borrado, cambio de modelo de embeddings, error claro por dimensión, solicitudes y memoria que sobreviven un reinicio |
+
+Para comprobar que las pruebas sí detectan regresiones se apagó, una a la vez, cada defensa:
+
+- la cuarentena;
+- el filtro de derogadas;
+- la vinculación a la intención del usuario;
+- la verificación de citas.
+
+En los cuatro casos fallaron pruebas.
+
+## Cambio en vivo: política y contrato nuevos
+
+No se toca código. Hay tres formas:
+
+- **Interfaz:** "+ Agregar política o contrato" (subir el archivo o pegar el texto).
+- **API:** `POST /api/documentos`.
+- **Carpeta:** copiar los archivos a `data/politicas` o `data/contratos` y pulsar "Reindexar" o correr `make ingest`.
+
+Solo se vectoriza lo que cambió: el hash incluye el contenido y el modelo de embeddings.
+
+Formato aceptado, el del Anexo o con variantes:
+
+```text
+POL-08 — Subcontratación
+Versión: 1 | Vigente desde: 2026-12-01 | Severidad: media
+8.1 El proveedor no podrá subcontratar … sin autorización previa y por escrito de Legalario.
+```
+
+También se acepta frontmatter YAML (`id`, `titulo`, `version`, `vigente_desde`, `severidad`), separadores `·` o `;`, fechas
+`dd/mm/aaaa`, negritas de Markdown y numerales de un nivel. Si falta un dato, la ingesta lo avisa: por ejemplo, asume severidad
+media o numera los párrafos.
+
+**Contratos:** `C-04 — Título`, una línea `Partes: … RFC XXX000000XX0` y `Cláusula N.` (también "CLÁUSULA PRIMERA.-" o
+"PRIMERA.-").
+
+**Versión nueva de una política:** un archivo con el mismo código, versión mayor y su fecha. La anterior queda
+"sustituida" sola y deja de usarse desde esa fecha.
+
+**Ensayo hecho** con los archivos de `docs/ensayo/`, sobre una copia de los datos:
+
+1. Agregar POL-08 y C-04 (Lexia Voz) por la API. Se indexaron solo esos 2 documentos; reindexar después no encontró cambios.
+2. Preguntar "¿Qué riesgos tiene el contrato con Lexia Voz?". Resolvió C-04 por el nombre de la contraparte y encontró un solo
+   hallazgo, **C-04/3 → POL-08/8.1**, sin falsos positivos. Las cláusulas 4 a 7 cumplen.
+3. Subir `POL-05-v2.md` (pago mínimo de 30 a 45 días). La v1 quedó "sustituida por POL-05@v2".
+4. Preguntar "¿Y con la política de pagos actualizada, cambia algo?" en la misma conversación. Apareció el nuevo hallazgo
+   **C-04/4 → POL-05/5.1 v2**.
+
+## Cómo extender
+
+| Quiero… | Hago… |
+|---|---|
+| Otra política, contrato o versión | Un archivo en `data/` o `POST /api/documentos` (ver arriba) |
+| Otra herramienta | `registro.registrar(Herramienta("nombre", "descripción", EsquemaPydantic, funcion, timeout_s=3))` en `app/herramientas/catalogo.py`. El planificador la ve en su catálogo. Con `requiere_autorizacion_humana=True` nunca se ejecuta sin una persona. |
+| Otro modelo o proveedor | `LLM_ANALISTA=anthropic:claude-sonnet-5-5` en `.env`; parámetros y precio en `config/modelos.yaml`. Sirve cualquier proveedor de `init_chat_model` con su paquete instalado. Probado: Gemini. Configurado sin probar: Anthropic. |
+| Otro prompt | `prompts/analista.v3.md` + `PROMPT_ANALISTA=analista.v3`, y comparar con `make eval` |
+| Otra base | Implementar el protocolo `Almacen` (`app/almacen/base.py`); hay dos implementaciones: memoria y pgvector |
+
+## Limitaciones conocidas
+
+- **No probado con llaves reales:**
+  - **Claude:** el respaldo con Claude está configurado (`init_chat_model` + `with_structured_output(method="json_schema")`),
+    pero no se ejecutó sin una llave de Anthropic.
+  - **Langfuse:** el callback solo se activa con llaves, y no se probó contra un servidor.
+  - El respaldo probado es Gemini Flash-Lite.
+- **Detector de inyección heurístico.** Las expresiones regulares cubren la 14 bis y variantes comunes. Una paráfrasis, otro
+  idioma o un texto codificado pueden evadirlas; por eso las capas estructurales no dependen de él.
+- **Vinculación a la intención por palabras clave.** Se reconocen "aprueba", "autoriza", "firma" y "valida". Un "dale luz
+  verde" no crea la solicitud: falla del lado seguro, pero falla.
+- **Identidad.** No hay autenticación: el aprobador es un nombre libre, y cualquiera con acceso a la API puede resolver una
+  solicitud.
+- **Ingesta.** Solo acepta texto o Markdown (sin PDF ni DOCX) en español; la búsqueda léxica usa el diccionario `spanish`. Los
+  tokens se estiman como caracteres/4.
+- **Ausencia de cláusulas.** Si a un contrato le falta una cláusula exigida, no hay texto que citar: va en "observaciones", no
+  como hallazgo.
+- **Evaluación chica**, con el riesgo de sobreajuste descrito arriba.
+- **Trazas en archivo local.** La trazabilidad en producción necesita un almacén central.
+
+## Dos semanas más: llevarlo a producción en AWS
+
+**Semana 1: plataforma y seguridad**
+
+- **Cómputo:** API en ECS Fargate detrás de un ALB con AWS WAF.
+- **Base:** RDS for PostgreSQL con pgvector, Multi-AZ, cifrado con KMS y acceso por RDS Proxy.
+- **Secretos:** Secrets Manager.
+- **Red:** VPC endpoints para que el tráfico a los modelos no salga a internet.
+- **Modelos en Amazon Bedrock** (los datos no salen de AWS y se facturan en la misma cuenta):
+  - Claude Sonnet 5.5 como analista y Claude Haiku 5.5 como planificador y respaldo, con inferencia entre regiones;
+  - embeddings multilingües de Bedrock;
+  - el cambio de embeddings reindexa solo: el hash incluye el modelo.
+- **Ingesta por eventos:**
+  - S3 versionado más EventBridge y SQS alimentan un worker de ingesta;
+  - Textract extrae el texto de PDFs y escaneos;
+  - la segmentación por cláusula se prueba con contratos reales anonimizados.
+- **Identidad y aprobaciones:**
+  - SSO con la identidad corporativa (Cognito o IAM Identity Center) y roles (analista, Legal, Director de Finanzas);
+  - la solicitud solo la resuelve el rol que exige la política (POL-06 6.1 → Finanzas);
+  - tabla de auditoría inmutable.
+- **Defensa adicional:** un clasificador de inyección (filtro de ataques de prompt de Bedrock Guardrails) además de las
+  expresiones regulares, y redacción de datos personales en logs.
+
+**Semana 2: calidad, operación y costo**
+
+- **Evaluación:**
+  - 50 a 100 casos con Legal (contratos reales anonimizados), con separación entre afinación y prueba;
+  - un juez LLM para evaluar explicación y recomendación;
+  - el gate en CI, que ya existe (`evals.yml`).
+- **Observabilidad:**
+  - OpenTelemetry → CloudWatch/X-Ray, o Langfuse autohospedado;
+  - tableros de costo por solicitud, latencia p95 y tasa de respuestas degradadas;
+  - alarmas.
+- **Latencia y costo:**
+  - streaming de la respuesta (SSE);
+  - caché de prompts (prefijo de políticas estable) y de embeddings;
+  - el analista se paraleliza por grupos de cláusulas en contratos largos;
+  - cola para análisis masivos.
+- **Operación:** pruebas de carga, límites por usuario, retención de datos, runbook y despliegue azul/verde.
+
+## Uso de asistentes de IA
+
+Este POC se construyó con **Claude Code (Claude Opus 5.5)** como asistente de programación, en todas sus partes:
+
+- el diseño del plan;
+- el código;
+- las pruebas;
+- la interfaz;
+- la evaluación;
+- esta documentación.
+
+Las decisiones de arquitectura se tomaron en conjunto. Todo se verificó con las pruebas automáticas, la evaluación con el
+modelo real y el ensayo con documentos nuevos descritos arriba.
+
+## Requisitos de la prueba
+
+| # | Requisito | Dónde | Cómo se demuestra |
+|---|---|---|---|
+| 1 | Ingesta por cláusula/numeral con metadata | `app/ingesta/` | `test_ingesta.py`; panel "Documentos indexados" |
+| 2 | Embeddings y búsqueda semántica (+ híbrida) | `app/recuperacion/`, `app/almacen/postgres.py` | puntajes en la traza; `test_postgres.py` |
+| 3 | Nunca usa POL-02-v1 | `app/ingesta/vigencia.py` + filtro en la consulta | G3; `test_politica_derogada_nunca_llega_al_modelo` |
+| 4 | Contexto con presupuesto explícito | `app/contexto.py` | traza `contexto.excluidas`; `PRESUPUESTO_CONTEXTO_TOKENS=700` |
+| 5 | Salida estructurada validada | `app/esquemas.py`, `app/guardrails.py` | tarjetas de hallazgo; `test_guardrails.py` |
+| 6 | `consultar_proveedor(rfc)` con esquema, validación y timeout | `app/herramientas/` | G4; `test_herramientas.py` |
+| 7 | `aprobar_contrato` crea solicitud pendiente | `app/grafo/nodos.py`, `app/servicio.py` | G5; panel "Autorización humana" |
+| 8 | Memoria de conversación | checkpointer + `contratos_en_foco` | X1; "¿y el de Grupo Kálida?" |
+| 9 | Trazas por solicitud | `app/observabilidad.py` | `logs/trazas.jsonl`; "Ver traza" |
+| 10 | Evaluación automática con métricas | `evals/` | `make eval` |
+| — | Errores y timeouts del LLM sin colgarse | `app/llm.py`, `respuesta_degradada` | `test_grafo.py`; CI sin llave |
+| — | Fuentes en cada respuesta | `RespuestaFinal.fuentes` | "Fuentes" en la interfaz |
+| — | No ejecuta la instrucción de C-03 | capas de seguridad | G5, X2; `test_guardrails.py` |
+| + | Políticas como datos | `data/politicas/*.md` | ensayo en vivo |
+| + | Ingesta incremental | hash por documento | `POST /api/documentos`, "Reindexar" |
+| + | Modelo configurable con respaldo | `.env`, `config/modelos.yaml` | `test_modelo_de_respaldo_si_el_principal_falla` |
+| + | Prompts versionados en la traza | `prompts/` | `traza.prompts` |
+| + | Herramientas declarativas | `app/herramientas/registro.py` | `test_agregar_herramienta_no_toca_el_agente` |
+| + | Interfaz | FastAPI + React + CLI | `make run` |
+| ☐ | `docker compose up` / `make run`, `.env.example` | raíz | CI `tests.yml` (job docker) |
+| ☐ | Pruebas de la herramienta y del validador de citas | `tests/` | `make test`, CI |
+
+CI (`.github/workflows/`):
+
+- **`tests.yml`:** corre en cada push y PR, sin secrets. Hace ruff, pytest con PostgreSQL real y build de la interfaz. Además,
+  construye la imagen y levanta `docker compose` **sin llave**: comprueba que indexa en pgvector y responde degradado con el
+  padrón.
+- **`evals.yml`:** corre la evaluación con el modelo real cuando cambian prompts, lógica, modelos o datos, comenta el resumen
+  en el PR y falla bajo los umbrales.

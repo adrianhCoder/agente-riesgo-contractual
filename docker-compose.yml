@@ -1,0 +1,36 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: riesgo
+      POSTGRES_PASSWORD: riesgo
+      POSTGRES_DB: riesgo
+    ports:
+      - "5433:5432" # 5433 en el host para no chocar con un Postgres local
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/initdb.sql:/docker-entrypoint-initdb.d/01-initdb.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U riesgo -d riesgo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    env_file:
+      - path: .env
+        required: false # sin llave: embeddings hash y respuestas degradadas, pero levanta
+    environment:
+      DATABASE_URL: postgresql://riesgo:riesgo@db:5432/riesgo
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data # políticas y contratos nuevos se ven sin reconstruir la imagen
+      - ./logs:/app/logs # trazas JSON por solicitud
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

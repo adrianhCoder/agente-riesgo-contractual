@@ -1,0 +1,95 @@
+name: Evals
+
+# Llama al Gemini real (~US$0.04 por corrida): solo corre cuando cambia algo que afecta
+# el comportamiento (prompts, lógica, modelos, datos o el propio eval) o a mano.
+# En PR comenta el resumen; con --estricto falla si recall < 0.9 o pasan < 80 % de los casos.
+on:
+  pull_request:
+    paths:
+      - "prompts/**"
+      - "app/**"
+      - "config/**"
+      - "data/**"
+      - "evals/*.py"
+      - "evals/casos_extra.json"
+      - ".github/workflows/evals.yml"
+  push:
+    branches: [main]
+    paths:
+      - "prompts/**"
+      - "app/**"
+      - "config/**"
+      - "data/**"
+      - "evals/*.py"
+      - "evals/casos_extra.json"
+      - ".github/workflows/evals.yml"
+  workflow_dispatch:
+    inputs:
+      repeticiones:
+        description: "Veces que corre cada caso (estabilidad)"
+        default: "1"
+
+concurrency:
+  group: evals-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      FECHA_REFERENCIA: "2026-12-08"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar secret
+        id: llave
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::notice::Sin secret GEMINI_API_KEY: se omite la evaluación."
+            echo "hay=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "hay=si" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@v6
+        if: steps.llave.outputs.hay == 'si'
+        with:
+          enable-cache: true
+      - name: Instalar dependencias
+        if: steps.llave.outputs.hay == 'si'
+        run: uv sync --frozen
+      - name: Correr la evaluación (falla bajo los umbrales)
+        if: steps.llave.outputs.hay == 'si'
+        run: uv run python -m evals.run_golden --estricto --repeticiones "${{ inputs.repeticiones || '1' }}"
+      - name: Resumen en la corrida
+        if: always() && steps.llave.outputs.hay == 'si'
+        run: test -f evals/results/resumen.md && cat evals/results/resumen.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Comentar el resumen en el PR
+        if: always() && steps.llave.outputs.hay == 'si' && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = 'evals/results/resumen.md';
+            if (!fs.existsSync(path)) return;
+            const body = fs.readFileSync(path, 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
+            const previo = comments.find(c => c.user.type === 'Bot' && c.body.startsWith('# Evaluación'));
+            if (previo) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: previo.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+      - name: Subir resultados
+        if: always() && steps.llave.outputs.hay == 'si'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: evals/results/
+          retention-days: 14

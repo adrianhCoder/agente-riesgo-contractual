@@ -1,0 +1,93 @@
+name: Tests
+
+# Red de seguridad barata: corre en todo push y PR, sin secrets ni costo de API.
+# - python: ruff + pytest con LLM simulado + integración real con PostgreSQL/pgvector
+# - web: tsc + vite build
+# - docker: construye la imagen, levanta compose y hace una prueba de humo SIN llave
+#   (el sistema debe levantar, indexar en pgvector y degradar con un mensaje claro)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+concurrency:
+  group: tests-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: riesgo
+          POSTGRES_PASSWORD: riesgo
+          POSTGRES_DB: riesgo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U riesgo -d riesgo_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://riesgo:riesgo@localhost:5432/riesgo_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Instalar dependencias
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check app evals tests
+      - name: Pruebas (LLM simulado + PostgreSQL)
+        run: uv run pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build (tsc + vite)
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir y levantar
+        run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Prueba de humo sin llave de LLM
+        run: |
+          set -euo pipefail
+          curl -fsS localhost:8000/api/salud | tee /dev/stderr | grep -q AlmacenPostgres
+          test "$(curl -fsS localhost:8000/api/documentos | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 11
+          curl -fsS -X POST localhost:8000/api/preguntar -H 'Content-Type: application/json' \
+            -d '{"pregunta": "¿El proveedor del contrato C-03 tiene alguna restricción?"}' > respuesta.json
+          python3 - <<'PY'
+          import json
+          r = json.load(open("respuesta.json"))
+          assert r["estado"] == "degradada", r["estado"]
+          assert "restringido" in r["respuesta"], r["respuesta"]
+          print("OK: degradada con el padrón:", r["respuesta"][:160])
+          PY
+          curl -fsS localhost:8000/ | grep -q '<div id="root">'
+      - name: Logs si falla
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Apagar
+        if: always()
+        run: docker compose down -v

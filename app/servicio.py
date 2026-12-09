@@ -7,6 +7,7 @@ embeddings (Gemini ↔ hash) o de modelos es cuestión de configuración, no de 
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +23,7 @@ from app.grafo.construir import construir_grafo
 from app.grafo.nodos import Dependencias, respuesta_degradada
 from app.herramientas.catalogo import registro_por_defecto
 from app.herramientas.registro import Registro
+from app.ingesta.parsers import sin_acentos
 from app.ingesta.pipeline import guardar_e_ingestar, ingestar_directorio
 from app.ingesta.vigencia import clasificar_politicas
 from app.llm import FabricaLLM
@@ -39,7 +41,14 @@ from app.recuperacion.buscador import Buscador
 from app.recuperacion.embeddings import Embedder, EmbedderGemini, EmbedderHash
 
 logger = logging.getLogger("agente")
-APROBADORES_NO_HUMANOS = {"", "sistema", "agente", "ia", "bot", "asistente", "system", "ai"}
+# palabras que delatan a un sistema y no a una persona: "el sistema", "Agente IA", "ChatGPT"
+APROBADORES_NO_HUMANOS = {"sistema", "agente", "ia", "bot", "asistente", "system", "ai", "llm", "modelo", "chatgpt",
+                          "gpt", "claude", "gemini", "copilot", "robot", "automatico", "automatica", "automatizado"}
+
+
+def es_aprobador_humano(nombre: str) -> bool:
+    palabras = re.findall(r"[a-z]+", sin_acentos(nombre.lower()))
+    return bool(palabras) and not set(palabras) & APROBADORES_NO_HUMANOS
 
 
 class Servicio:
@@ -217,7 +226,7 @@ class Servicio:
             raise ValueError(f"La solicitud ya fue resuelta ({solicitud.estado})")
         if decision not in {"aprobar", "rechazar"}:
             raise ValueError("decision debe ser 'aprobar' o 'rechazar'")
-        if aprobador.strip().lower() in APROBADORES_NO_HUMANOS:
+        if not es_aprobador_humano(aprobador):
             raise PermissionError("La resolución requiere el nombre de una persona autorizada")
         if decision == "aprobar":
             herramienta = self.registro.obtener(solicitud.accion)

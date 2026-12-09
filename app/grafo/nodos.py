@@ -87,7 +87,8 @@ class Nodos:
             partes = str(doc.metadata.get("partes", ""))
             if detectar_inyeccion(partes):
                 partes = "[omitido: contiene instrucciones sospechosas]"
-            salida.append({"codigo": doc.codigo, "titulo": doc.titulo, "partes": partes[:300],
+            titulo = doc.titulo if not detectar_inyeccion(doc.titulo) else "[omitido: contiene instrucciones sospechosas]"
+            salida.append({"codigo": doc.codigo, "titulo": titulo, "partes": partes[:300],
                            "rfcs": doc.metadata.get("rfcs", [])})
         return salida
 
@@ -583,9 +584,14 @@ def asegurar_plan(plan: Plan, pregunta: str, catalogo: list[dict],
     no_encontrados: list[str] = []
     for c in plan.contrato_ids:
         codigo, forma = _forma_codigo(c, catalogo)
-        if codigo and codigo not in validos:
-            validos.append(codigo)
-        elif codigo is None and forma:
+        # el planificador a veces pone el nombre del proveedor ("Grupo Kálida") en lugar del código
+        por_nombre = [] if codigo else _codigos_en_texto(c, catalogo)
+        for x in ([codigo] if codigo else por_nombre):
+            if x not in validos:
+                validos.append(x)
+                if not codigo:
+                    notas.append(f"{x} agregado: el planificador lo nombró como '{c}'")
+        if codigo is None and not por_nombre and forma:
             no_encontrados.append(forma)
     if no_encontrados:
         notas.append(f"contratos fuera del catálogo descartados: {sorted(set(no_encontrados))}")
@@ -605,6 +611,10 @@ def asegurar_plan(plan: Plan, pregunta: str, catalogo: list[dict],
     no_encontrados = list(dict.fromkeys([*no_encontrados, *desconocidos]))
 
     tipo = plan.tipo
+    if not validos and not no_encontrados and tipo in {"analizar_contrato", "aprobar_contrato", "consulta_proveedor"}:
+        for c in _codigos_en_texto(pregunta, catalogo):  # "¿Podemos firmar con Grupo Kálida?" sin código
+            validos.append(c)
+            notas.append(f"{c} agregado: la pregunta nombra a su contraparte")
     alcance = cartera(pregunta) if not validos and not no_encontrados else None
     if alcance:
         validos = [c["codigo"] for c in catalogo]

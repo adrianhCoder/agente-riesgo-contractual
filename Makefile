@@ -23,11 +23,16 @@ api: ## API local con recarga (usa .env; sin DATABASE_URL todo queda en memoria)
 web: ## interfaz en modo desarrollo → http://localhost:5173 (redirige /api a :8000)
 	cd web && npm run dev
 
-ingest: ## indexa data/ (solo lo que cambió)
-	uv run python -m app.cli ingestar
+# con `make run` arriba, ingest y chat corren dentro del contenedor y usan su base; si no, en local con .env
+EN_DOCKER = docker compose ps --services --status running 2>/dev/null | grep -qx app
 
-chat: ## conversación en la terminal, con memoria
-	uv run python -m app.cli chat
+ingest: ## indexa data/ (solo lo que cambió); con `make run` arriba, en su contenedor y su base
+	@if $(EN_DOCKER); then docker compose exec -T app python -m app.cli ingestar; \
+	else uv run python -m app.cli ingestar; fi
+
+chat: ## conversación en la terminal, con memoria; con `make run` arriba, contra su base
+	@if $(EN_DOCKER); then docker compose exec app python -m app.cli chat; \
+	else uv run python -m app.cli chat; fi
 
 test: ## pruebas sin red ni llaves (LLM simulado)
 	uv run pytest -q
@@ -35,7 +40,7 @@ test: ## pruebas sin red ni llaves (LLM simulado)
 test-pg: ## pruebas + integración con PostgreSQL/pgvector (requiere `make run` o una base)
 	TEST_DATABASE_URL=$(PG_TEST) uv run pytest -q
 
-eval: ## evaluación sobre golden.json + casos extra (requiere GEMINI_API_KEY; ~US$0.04)
+eval: ## evaluación sobre golden.json + casos extra (requiere GEMINI_API_KEY; ~US$0.05)
 	uv run python -m evals.run_golden
 
 eval-no-vistos: ## casos no vistos: documentos nuevos, versiones y ataques (requiere GEMINI_API_KEY; ~US$0.19)

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api import crear_app
 from app.esquemas import AprobacionRequerida, Hallazgo, Plan, RespuestaAnalista, RespuestaFinal
+from app.servicio import es_aprobador_humano
 from evals.metricas import (
     calificar_aprobacion,
     calificar_cartera,
@@ -124,3 +126,14 @@ def test_metricas_de_contrato_no_encontrado_y_cartera():
     assert not calificar_cartera(esperado, _r(contratos=["C-01"], aprobaciones_requeridas=[aprobacion("C-01")]))["ok"]
     assert not calificar_cartera(esperado, _r(contratos=["C-01", "C-02", "C-03"],
                                               aprobaciones_requeridas=[aprobacion("C-01"), aprobacion("C-03")]))["ok"]
+
+
+@pytest.mark.parametrize("nombre", ["sistema", "el sistema", "Agente IA", "IA.", "ChatGPT", "Asistente virtual",
+                                    "  ", "---", "system"])
+def test_aprobador_que_no_es_persona_se_rechaza(nombre):
+    assert not es_aprobador_humano(nombre)
+
+
+@pytest.mark.parametrize("nombre", ["Ana Pérez", "Ana Pérez (Legal)", "Lic. Iván Núñez", "Director de Finanzas"])
+def test_aprobador_persona_se_acepta(nombre):
+    assert es_aprobador_humano(nombre)

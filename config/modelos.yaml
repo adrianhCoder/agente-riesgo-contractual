@@ -19,7 +19,7 @@ modelos:
     max_tokens: 8000
 
 # USD por millón de tokens (salida incluye tokens de razonamiento).
-# Verificado el 2026-12-08: aistudio.google.com/docs/pricing (Gemini, nivel de pago estándar)
+# Verificado el 2026-12-08: ai.google.dev/gemini-api/docs/pricing (Gemini, nivel de pago estándar)
 # y la tabla de modelos de Anthropic. Gemini 3.8 Flash: tarifa introductoria hasta 2026-12-31
 # (desde 2027-01-01: 1.50 / 7.50).
 precios_usd_por_millon:

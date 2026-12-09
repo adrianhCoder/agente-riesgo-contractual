@@ -26,12 +26,27 @@ RE_ENCABEZADO = re.compile(
 )
 RE_NUMERAL = re.compile(r"^(?P<num>\d+(?:\.\d+)+)[.)]?\s+(?P<texto>.+)$")
 RE_NUMERAL_SIMPLE = re.compile(r"^(?P<num>\d+)[.)]\s+(?P<texto>.+)$")
-# claves de metadatos: se corta donde empieza la siguiente, sin depender del separador (| · • ; ,)
-RE_CLAVE_META = re.compile(r"(?<!\w)(versi[oó]n|vigente\s+desde|vigencia|severidad|estado|derogada|abrogada)\s*:",
-                           re.IGNORECASE)
-# "Cláusula 8. …", "Cláusula 14 bis. …", "CLÁUSULA PRIMERA.- …", "Cláusula 2.1 Pago…" (subcláusula)
+# Claves de metadatos de una política, con sinónimos. Se corta donde empieza la siguiente, sin depender del
+# separador (| · • ; , -). Con dos puntos cuentan siempre; sin ellos, ver _claves_meta.
+_CLAVES_FECHA = (r"vigente\s+desde|vigente\s+a\s+partir\s+del?|fecha\s+de\s+entrada\s+en\s+vigor|entrada\s+en\s+vigor"
+                 r"|entra\s+en\s+vigor|en\s+vigor\s+(?:desde|a\s+partir\s+del?)|fecha\s+de\s+(?:inicio\s+de\s+)?vigencia"
+                 r"|vigencia|rige\s+(?:desde|a\s+partir\s+del?)")
+RE_CLAVE_META = re.compile(
+    rf"(?<!\w)(?P<clave>versi[oó]n|{_CLAVES_FECHA}|severidad|nivel\s+de\s+(?:riesgo|severidad)|estado|derogada"
+    r"|abrogada|vigente)(?P<dos>\s*:)?",
+    re.IGNORECASE)
+_SEPARADORES = "|·•;,"
+# Ordinales de cláusula: "PRIMERA", "DÉCIMA", "DÉCIMA PRIMERA", "DECIMOTERCERA", "décimo-segundo", "UNDÉCIMA"
+_UNIDADES = r"primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|sext[oa]|s[eé]p?tim[oa]|octav[oa]|noven[oa]"
+_DECENAS = r"d[eé]cim[oa]|vig[eé]sim[oa]|trig[eé]sim[oa]|cuadrag[eé]sim[oa]"
+ORDINAL = rf"(?:und[eé]cim[oa]|duod[eé]cim[oa]|(?:{_DECENAS})(?:[\s-]*(?:{_UNIDADES}))?|{_UNIDADES})"
+_VALOR_UNIDAD = {"primer": 1, "segund": 2, "tercer": 3, "cuart": 4, "quint": 5, "sext": 6, "septim": 7, "setim": 7,
+                 "octav": 8, "noven": 9}
+_VALOR_DECENA = {"decim": 10, "vigesim": 20, "trigesim": 30, "cuadragesim": 40}
+# "Cláusula 8. …", "Cláusula 14 bis. …", "CLÁUSULA DÉCIMA PRIMERA.- …", "Cláusula 2.1 Pago…" (subcláusula)
 RE_CLAUSULA = re.compile(
-    r"^cl[aá]usula\s+(?:(?P<num>\d+(?:\.\d+)*)|(?P<ord>[a-záéíóúñ]+))(?:\s+(?P<suf>bis|ter|qu[aá]ter))?"
+    r"^cl[aá]usula\s+(?:(?P<num>\d+(?:\.\d+)*)|(?P<ord>" + ORDINAL + r"|[a-záéíóúñ]+))"
+    r"(?:\s+(?P<suf>bis|ter|qu[aá]ter))?"
     # sin puntuación solo con número y título en mayúscula ("Cláusula 2.1 Pago"), no "Cláusula 5 de este…"
     r"(?:\s*[.:)\-—–]+\s*|(?(num)\s+(?=(?-i:[A-ZÁÉÍÓÚÑ]))|(?!)))(?P<resto>.*)$",
     re.IGNORECASE,
@@ -47,22 +62,13 @@ RE_ESTADO_VIGENTE = re.compile(r"^(vigente|activa|activo|en\s+vigor)\b")
 RE_ESTADO_DEROGADA = re.compile(r"\b(derog|abrog|sin\s+efecto|cancelad|revocad|sustituid|reemplazad|obsolet)")
 RE_ESTADO_NO_VIGENTE = re.compile(r"\b(no\s+vigente|borrador|propuesta|en\s+revision|pendiente|suspendid|inactiv)")
 RE_RFC = re.compile(r"\b[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}\b")
-
-ORDINALES = {
-    "primera": 1, "segunda": 2, "tercera": 3, "cuarta": 4, "quinta": 5, "sexta": 6,
-    "septima": 7, "séptima": 7, "octava": 8, "novena": 9, "decima": 10, "décima": 10,
-    "undecima": 11, "undécima": 11, "duodecima": 12, "duodécima": 12,
-    "decimotercera": 13, "decimocuarta": 14, "decimoquinta": 15, "decimosexta": 16,
-    "decimoseptima": 17, "decimoctava": 18, "decimonovena": 19, "vigesima": 20, "vigésima": 20,
-    "primero": 1, "segundo": 2, "tercero": 3, "cuarto": 4, "quinto": 5, "sexto": 6, "septimo": 7, "séptimo": 7,
-    "octavo": 8, "noveno": 9, "decimo": 10, "décimo": 10,
-}
-
-
-RE_ORDINAL_SOLO = re.compile(
-    r"^(?P<num>" + "|".join(sorted(ORDINALES, key=len, reverse=True)) + r")\s*[.:)][-—–]?\s*(?P<resto>.*)$",
-    re.IGNORECASE,
-)
+# "PRIMERA.- Objeto…" sin la palabra Cláusula
+RE_ORDINAL_SOLO = re.compile(r"^(?P<num>" + ORDINAL + r")\s*[.:)][-—–]?\s*(?P<resto>.*)$", re.IGNORECASE)
+# la línea de partes: "Partes: …", "PARTES" en su propia línea, "Partes del contrato:", "Las partes:", "Contratantes:"
+RE_PARTES = re.compile(r"^(?:las\s+)?(?:partes(?:\s+(?:del\s+contrato|contratantes))?|contratantes|comparecientes)"
+                       r"\s*(?::|$)")
+# una línea que parece encabezado de cláusula ("CLÁUSULA VIGÉSIMA OCTAVA BIS.-") aunque no se reconozca
+RE_PARECE_CLAUSULA = re.compile(r"^cl[aá]usula\s+\S+.{0,40}?[.:)\-—–]", re.IGNORECASE)
 
 
 class ErrorDeFormato(ValueError):
@@ -128,20 +134,100 @@ def _limpiar_md(linea: str) -> str:
     return limpia.replace("**", "").replace("__", "").replace("`", "").strip()
 
 
+def _ordinal(texto: str) -> int | None:
+    """'décima primera' → 11, 'DECIMOTERCERA' → 13, 'undécima' → 11, 'quinto' → 5; None si no es un ordinal."""
+    t = re.sub(r"[\s-]+", "", sin_acentos(texto.lower()))
+    especial = re.fullmatch(r"(undecim|duodecim)[oa]", t)
+    if especial:
+        return 11 if especial.group(1) == "undecim" else 12
+    m = re.fullmatch(r"(?:(decim|vigesim|trigesim|cuadragesim)[oa])?"
+                     r"(?:(primer|segund|tercer|cuart|quint|sext|septim|setim|octav|noven)[oa]?)?", t)
+    if not m or not (m.group(1) or m.group(2)):
+        return None
+    return _VALOR_DECENA.get(m.group(1) or "", 0) + _VALOR_UNIDAD.get(m.group(2) or "", 0)
+
+
+def _tipo_clave(clave: str) -> str:
+    k = _clave(clave)
+    if k.startswith("version"):
+        return "version"
+    if k == "severidad" or k.startswith("nivel de"):
+        return "severidad"
+    if k in {"estado", "derogada", "abrogada", "vigente"}:
+        return k
+    return "vigente desde"  # cualquier clave de fecha: "entrada en vigor", "vigente a partir del"…
+
+
+def _empieza_con_fecha(texto: str) -> bool:
+    t = re.sub(r"^\s*(?:el|del)\s+", "", sin_acentos(texto.lower())).lstrip()
+    return bool(RE_FECHA.match(t) or RE_FECHA_TEXTO.match(t))
+
+
+def _abre_segmento(linea: str, pos: int, separadores: str = _SEPARADORES) -> bool:
+    antes = linea[:pos].rstrip()
+    return not antes or antes[-1] in separadores
+
+
+def _claves_meta(linea: str, estricto: bool = False) -> list[tuple[re.Match[str], str]]:
+    """Claves de metadatos de la línea, en orden, con su tipo. Con dos puntos cuentan siempre. Sin ellos solo si
+    el valor tiene el tipo esperado ('Versión 1', 'Severidad alta', 'Vigente desde 2027-02-01') o, fuera del
+    título, si una clave de fecha abre un segmento ('| vigente a partir de…'). Y la línea tiene que parecer de
+    metadatos: varias claves o una al inicio. 'Los incidentes de severidad alta…' es prosa."""
+    claves: list[tuple[re.Match[str], str]] = []
+    for m in RE_CLAVE_META.finditer(linea):
+        tipo = _tipo_clave(m.group("clave"))
+        resto = linea[m.end():].lstrip()
+        if m.group("dos"):
+            claves.append((m, tipo))
+        elif ((tipo == "version" and re.match(r"(?:n[uú]m(?:ero)?\.?\s*|no\.\s*)?v?\d+\b", resto, re.IGNORECASE))
+              or (tipo == "severidad" and re.match(r"(alt|medi|baj|critic)[oa]\b", sin_acentos(resto.lower())))
+              or (tipo == "vigente desde" and (_empieza_con_fecha(resto)
+                                               or (not estricto and _abre_segmento(linea, m.start()))))):
+            claves.append((m, tipo))
+    if claves and not any(m.group("dos") for m, _ in claves) and len(claves) < 2 and claves[0][0].start() > 0:
+        return []
+    return claves
+
+
 def _metadatos_linea(linea: str) -> dict[str, str]:
-    """'Versión: 2 | Vigente desde: 2025-03-01 · Severidad: alta' → {'version': '2', …}."""
-    posiciones = [m.start() for m in RE_CLAVE_META.finditer(linea)]
+    """'Versión: 2 | Vigente desde: 2025-03-01 · Severidad: alta' → {'version': '2', …}. También sin dos puntos
+    ('Versión 2 | Vigente desde 2025-03-01 | Severidad alta') y con sinónimos ('Fecha de entrada en vigor',
+    'vigente a partir del 1 de febrero de 2027', 'Nivel de riesgo: alto')."""
+    claves = _claves_meta(linea)
     pares: dict[str, str] = {}
-    for i, inicio in enumerate(posiciones):
-        trozo = linea[inicio : posiciones[i + 1] if i + 1 < len(posiciones) else len(linea)]
-        clave, valor = trozo.split(":", 1)
-        pares[_clave(clave)] = valor.strip().strip("|·•;,").strip()
-    if not pares:
-        m = re.match(r"^versi[oó]n\s+(\d+)\b", linea, re.IGNORECASE)  # "Versión 1 | …" sin dos puntos
-        if m:
-            pares["version"] = m.group(1)
-            pares.update(_metadatos_linea(linea[m.end():]))
+    i = 0
+    while i < len(claves):
+        m, tipo = claves[i]
+        j = i + 1
+        if tipo in {"estado", "derogada", "abrogada"}:
+            # texto libre ("derogada el …, sustituida por la versión 2"): sigue hasta otra clave con dos puntos
+            # o una que abra un segmento tras '|', '·', '•' o ';'
+            while j < len(claves) and not claves[j][0].group("dos") and not _abre_segmento(
+                    linea, claves[j][0].start(), "|·•;"):
+                j += 1
+        fin = claves[j][0].start() if j < len(claves) else len(linea)
+        valor = linea[m.end():fin].strip().strip(_SEPARADORES + "-—–").strip()
+        if tipo == "vigente":  # "Vigente: 2027-01-01"; "Vigente: sí" no dice desde cuándo
+            v = _clave(valor)
+            if v == "no":
+                pares.setdefault("estado", "no vigente")
+            elif v not in {"si", "yes", ""}:
+                pares.setdefault("vigente desde", valor)
+        else:
+            pares.setdefault(tipo, re.sub(r"^(?:el|del)\s+", "", valor, flags=re.IGNORECASE))
+        i = j
     return pares
+
+
+def _separar_titulo(titulo: str) -> tuple[str, str]:
+    """'Seguros Versión: 1 | Vigente desde: 2027-02-01' → ('Seguros', 'Versión: 1 | …'): metadatos en la misma
+    línea que el título."""
+    claves = _claves_meta(titulo, estricto=True)
+    if not claves:
+        return titulo, ""
+    corte = claves[0][0].start()
+    limpio = titulo[:corte].strip().rstrip(_SEPARADORES + "-—–.").strip()
+    return (limpio, titulo[corte:]) if limpio else (titulo, titulo)
 
 
 def _numerales(lineas: list[str], patron: re.Pattern[str]) -> list[tuple[str, str]]:
@@ -163,8 +249,9 @@ def _entero(valor: Any) -> int | None:
 
 
 def _severidad(valor: Any) -> str | None:
-    v = _clave(str(valor or ""))
-    return v if v in {"alta", "media", "baja"} else None
+    """'alta', 'Alto', 'MEDIA (revisar)' → alta/media/baja; 'crítica' → alta."""
+    m = re.match(r"(alt|medi|baj|critic)[oa]\b", _clave(str(valor or "")))
+    return {"alt": "alta", "medi": "media", "baj": "baja", "critic": "alta"}[m.group(1)] if m else None
 
 
 def _frontmatter(texto: str) -> tuple[dict[str, Any] | None, str]:
@@ -224,13 +311,13 @@ def parsear_politica(texto: str, nombre_archivo: str = "") -> tuple[Documento, l
             datos["estado"] = f"{datos['estado']}, sustituida por {meta['sustituida_por']}"
     else:
         codigo, version, titulo, inicio = _encabezado(lineas, nombre_archivo)
-        datos = {}
+        titulo, en_titulo = _separar_titulo(titulo)  # "POL-09 — Seguros Versión: 1 | …" en una sola línea
+        datos = _metadatos_linea(en_titulo) if en_titulo else {}
         for linea in lineas[inicio:]:
             if RE_NUMERAL.match(linea) or RE_NUMERAL_SIMPLE.match(linea):
                 break
-            datos.update(_metadatos_linea(linea))
-        if "vigente desde" not in datos and "vigencia" in datos:
-            datos["vigente desde"] = datos["vigencia"]
+            for clave, valor in _metadatos_linea(linea).items():
+                datos.setdefault(clave, valor)
         for clave in ("derogada", "abrogada"):  # "Derogada: 2026-01-15" como clave propia
             if clave in datos and _estado_politica(str(datos.get("estado", "")))[0] == "vigente":
                 datos["estado"] = f"{clave} el {datos[clave]}"
@@ -262,6 +349,8 @@ def parsear_politica(texto: str, nombre_archivo: str = "") -> tuple[Documento, l
                                  "Escríbela como 2027-01-01, 01/01/2027 o '1 de enero de 2027'.")
         advertencias.append("Sin fecha 'Vigente desde': se considera vigente desde siempre")
     severidad = _severidad(datos.get("severidad"))
+    if severidad and _clave(str(datos["severidad"])).split()[0] not in {"alta", "media", "baja"}:
+        advertencias.append(f"Severidad '{datos['severidad']}' registrada como '{severidad}'")
     if severidad is None and estado == "vigente":
         severidad = "media"
         advertencias.append("Sin severidad válida (alta/media/baja): se asumió 'media'")
@@ -283,7 +372,8 @@ def parsear_politica(texto: str, nombre_archivo: str = "") -> tuple[Documento, l
         numerales = [(str(i + 1), linea) for i, linea in enumerate(cuerpo_politica)]
         advertencias.append("Sin numerales: se numeraron los párrafos para poder citarlos")
     if not numerales:
-        raise ErrorDeFormato(f"La política {codigo} no tiene texto después de los metadatos")
+        raise ErrorDeFormato(f"La política {codigo} no tiene texto después de los metadatos. Si viene todo en un "
+                             "renglón, pon el título, los metadatos y cada numeral en su propio renglón.")
 
     metadata["advertencias"] = advertencias
     doc = Documento(
@@ -322,18 +412,30 @@ def parsear_contrato(texto: str, nombre_archivo: str = "") -> tuple[Documento, l
         avisos.append("Sin marcas 'Cláusula N.': se numeraron los párrafos")
         partes_sec: list[tuple[str, str | None, str]] = []
         parrafos: list[str] = []
+        etiqueta_sola = False  # "PARTES" en su renglón: el siguiente párrafo es el contenido
         for linea in cuerpo_contrato:
             limpia = linea.strip()
-            if limpia and _clave(limpia).startswith("partes:") and not partes_sec:
-                partes_sec.append(("partes", "Partes", limpia.split(":", 1)[1].strip()))
-            elif limpia:
+            if not limpia:
+                continue
+            if not partes_sec and RE_PARTES.match(_clave(limpia)):
+                contenido = limpia.split(":", 1)[1].strip() if ":" in limpia else ""
+                partes_sec.append(("partes", "Partes", contenido))
+                etiqueta_sola = not contenido
+            elif etiqueta_sola:
+                partes_sec[0] = ("partes", "Partes", limpia)
+                etiqueta_sola = False
+            else:
                 parrafos.append(limpia)
         secciones = partes_sec + [(str(i + 1), None, t) for i, t in enumerate(parrafos)]
     advertencias.extend(avisos)
     if not secciones:
-        raise ErrorDeFormato(f"El contrato {codigo} no tiene contenido")
+        raise ErrorDeFormato(f"El contrato {codigo} no tiene contenido. Si viene todo en un renglón, pon el título, "
+                             "las partes y cada cláusula en su propio renglón.")
 
     partes = next((t for s, _, t in secciones if s == "partes"), "")
+    if not partes:
+        advertencias.append("Sin renglón de partes ('Partes: …'): el agente no sabrá el nombre del proveedor y solo "
+                            "podrá ubicar este contrato por su código")
     rfcs = sorted(set(RE_RFC.findall(partes or texto)))
     doc = Documento(
         doc_id=codigo, tipo="contrato", codigo=codigo, titulo=titulo,
@@ -359,23 +461,28 @@ def _secciones_contrato(lineas: list[str], patrones: list[re.Pattern[str]]
         limpia = linea.strip()
         if not limpia:
             continue
-        if _clave(limpia).startswith("partes:"):
-            secciones.append(("partes", "Partes", limpia.split(":", 1)[1].strip()))
+        if RE_PARTES.match(_clave(limpia)) and not any(s == "partes" for s, _, _ in secciones):
+            # "Partes: …" o la etiqueta sola ("PARTES"), con el contenido en los renglones siguientes
+            secciones.append(("partes", "Partes", limpia.split(":", 1)[1].strip() if ":" in limpia else ""))
             continue
         m = next((x for x in (p.match(limpia) for p in patrones) if x), None)
         if m:
             grupos = m.groupdict()
             num = grupos.get("num") or grupos.get("ord") or ""
             if not num[:1].isdigit():
-                n = ORDINALES.get(num.lower()) or ORDINALES.get(sin_acentos(num.lower()))
+                n = _ordinal(num)
                 if n is None:
                     avisos.append(f"Cláusula con número no reconocido: {num}")
-                num = str(n) if n else num.lower()
+                num = str(n) if n else re.sub(r"\s+", " ", num.lower())
             suf = grupos.get("suf")
             seccion = f"{num} {suf.lower()}" if suf else num
             resto = m.group("resto").strip().lstrip("-—–: ").strip()
             secciones.append((seccion, _titulo_clausula(resto), resto))
-        elif secciones:
+            continue
+        if RE_PARECE_CLAUSULA.match(limpia):
+            avisos.append(f"Renglón con forma de cláusula que no se reconoció y quedó dentro de la anterior: "
+                          f"'{limpia[:60]}'")
+        if secciones:
             sec, tit, previo = secciones[-1]
             secciones[-1] = (sec, tit, f"{previo} {limpia}".strip())
         else:

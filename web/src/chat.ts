@@ -13,7 +13,13 @@ export interface Turno {
 const CLAVE = "riesgo.chat.v1";
 const MAX_TURNOS = 30;
 
-export const nuevoHilo = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+// crypto.randomUUID solo existe en contextos seguros (https o localhost): abierto por la IP de la red local no está
+export const nuevoId = (): string =>
+  typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+export const nuevoHilo = () => nuevoId().replace(/-/g, "").slice(0, 12);
 
 export function cargarChat(): { hilo: string; turnos: Turno[] } {
   try {

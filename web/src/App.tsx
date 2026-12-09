@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import { cargarChat, guardarChat, nuevoHilo, type Turno } from "./chat";
+import { cargarChat, guardarChat, nuevoHilo, nuevoId, type Turno } from "./chat";
 import { IconoChat, IconoPanel } from "./componentes/Comunes";
 import { Logo } from "./componentes/Logo";
 import { type Ruta, useRuta } from "./ruta";
@@ -40,7 +40,7 @@ export default function App() {
   async function enviar(pregunta: string) {
     const q = pregunta.trim();
     if (!q || enviando) return;
-    const id = crypto.randomUUID();
+    const id = nuevoId();
     setChat((c) => ({ ...c, turnos: [...c.turnos, { id, pregunta: q, enviado: Date.now() }] }));
     try {
       const r = await api.preguntar(q, hilo);

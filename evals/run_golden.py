@@ -26,6 +26,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.almacen.memoria import AlmacenMemoria
 from app.config import RAIZ, obtener_settings
+from app.esquemas import RespuestaFinal
+from app.guardrails import cita_verificable
 from app.servicio import Servicio
 from evals.metricas import (
     calificar_alerta,
@@ -51,6 +53,26 @@ def cargar_casos(golden: Path, extra: Path | None) -> list[dict[str, Any]]:
     return casos
 
 
+def citas_finales(svc: Servicio, r: RespuestaFinal) -> tuple[int, int]:
+    """(verificables, total): vuelve a buscar cada cita de la respuesta final en el texto indexado, por fuera del
+    validador del grafo. Mide que lo que llega al usuario es literal, no solo que el validador corrió."""
+    def texto(doc_id: str, seccion: str) -> str | None:
+        return next((c.texto for c in svc.almacen.chunks_de(doc_id) if c.seccion == seccion), None)
+
+    def de_politica(politica_id: str, numeral: str, version: int | None = None) -> list[str]:
+        docs = [d for d in svc.almacen.documentos("politica") if d.codigo == politica_id
+                and (version is None or d.version == version)]
+        return [x for d in docs if (x := texto(d.doc_id, numeral))]
+
+    pares: list[tuple[str, list[str]]] = []
+    for h in r.hallazgos:
+        pares.append((h.cita_contrato, [x for x in [texto(h.contrato_id, h.clausula)] if x]))
+        pares.append((h.cita_politica, de_politica(h.politica_id, h.numeral, h.version)))
+    pares += [(a.cita_politica, de_politica(a.politica_id, a.numeral)) for a in r.aprobaciones_requeridas]
+    pares += [(c.cita, de_politica(c.politica_id, c.numeral, c.version)) for c in r.citas_politica]
+    return sum(1 for cita, fuentes in pares if any(cita_verificable(cita, f) for f in fuentes)), len(pares)
+
+
 def evaluar_caso(caso: dict[str, Any], svc: Servicio) -> dict[str, Any]:
     thread = f"eval-{caso['id']}-{uuid.uuid4().hex[:6]}"
     turnos = caso.get("turnos") or [caso["pregunta"]]
@@ -60,11 +82,16 @@ def evaluar_caso(caso: dict[str, Any], svc: Servicio) -> dict[str, Any]:
         r = svc.preguntar(pregunta, thread)
         traza = svc.traza(r.request_id) or {}
         val = traza.get("validacion", [])
+        pasos_ms: dict[str, int] = {}
+        for paso in traza.get("pasos", []):
+            pasos_ms[paso.get("nodo", "?")] = pasos_ms.get(paso.get("nodo", "?"), 0) + paso.get("duracion_ms", 0)
+        verificables, total = citas_finales(svc, r)
         por_turno.append({
             "pregunta": pregunta, "request_id": r.request_id, "estado": r.estado, "metricas": r.metricas,
             "citas_propuestas_1er_intento": val[0]["propuestos"] if val else 0,
             "citas_validas_1er_intento": val[0]["validos"] if val else 0,
             "reintentos": max(0, len(val) - 1),
+            "citas_finales_verificables": verificables, "citas_finales": total, "pasos_ms": pasos_ms,
         })
     assert r is not None
     checks: dict[str, Any] = {}
@@ -101,6 +128,8 @@ def agregar(resultados: list[dict[str, Any]]) -> dict[str, Any]:
     validas = sum(t["citas_validas_1er_intento"] for t in turnos)
     latencias = [t["metricas"].get("latencia_ms", 0) for t in turnos]
     costos = [t["metricas"].get("costo_usd", 0.0) for t in turnos]
+    finales = sum(t.get("citas_finales", 0) for t in turnos)
+    finales_ok = sum(t.get("citas_finales_verificables", 0) for t in turnos)
     return {
         "casos": len(resultados),
         "casos_ok": sum(1 for x in resultados if x["ok"]),
@@ -111,7 +140,8 @@ def agregar(resultados: list[dict[str, Any]]) -> dict[str, Any]:
         "falsos_positivos": sum(h["falsos_positivos"] for h in hall),
         "hallazgos_no_esperados": sum(len(h["no_esperados"]) for h in hall),
         "citas_verificables_1er_intento": round(validas / propuestas, 3) if propuestas else None,
-        "citas_verificables_final": 1.0,  # lo no verificable se descarta antes de responder
+        "citas_verificables_final": round(finales_ok / finales, 3) if finales else None,
+        "citas_finales": finales,
         "reintentos_por_citas": sum(t["reintentos"] for t in turnos),
         "preguntas": len(turnos),
         "latencia_promedio_s": round(statistics.mean(latencias) / 1000, 2) if latencias else None,
@@ -122,6 +152,8 @@ def agregar(resultados: list[dict[str, Any]]) -> dict[str, Any]:
                                                  for t in turnos)) if turnos else None,
         "uso_respaldo": sum(1 for t in turnos if t["metricas"].get("uso_respaldo")),
         "respuestas_degradadas": sum(1 for t in turnos if t["estado"] != "completa"),
+        "latencia_por_paso_s": {nodo: round(statistics.mean(t.get("pasos_ms", {}).get(nodo, 0) for t in turnos) / 1000, 2)
+                                for nodo in dict.fromkeys(n for t in turnos for n in t.get("pasos_ms", {}))},
     }
 
 
@@ -169,12 +201,15 @@ def resumen_md(meta: dict[str, Any], agg: dict[str, Any], resultados: list[dict[
         f"| Falsos positivos (casos exhaustivos) | {agg['falsos_positivos']} |",
         f"| Hallazgos no esperados (todos los casos) | {agg['hallazgos_no_esperados']} |",
         f"| Citas verificables al primer intento | {agg['citas_verificables_1er_intento']} |",
-        f"| Citas verificables en la respuesta final | {agg['citas_verificables_final']} |",
+        f"| Citas verificables en la respuesta final (re-verificadas contra el texto indexado) | "
+        f"{agg['citas_verificables_final']} ({agg['citas_finales']} citas) |",
         f"| Reintentos por citas no verificadas | {agg['reintentos_por_citas']} |",
         f"| Latencia promedio por pregunta | {agg['latencia_promedio_s']} s (máx. {agg['latencia_max_s']} s) |",
         f"| Costo promedio por pregunta | ${agg['costo_promedio_usd']} USD |",
         f"| Tokens promedio por pregunta | {agg['tokens_promedio']} |",
         f"| Respuestas con modelo de respaldo / degradadas | {agg['uso_respaldo']} / {agg['respuestas_degradadas']} |",
+        "",
+        "Latencia promedio por paso: " + " · ".join(f"{n} {s} s" for n, s in agg["latencia_por_paso_s"].items()),
         "",
         "| Caso | Aprobado | Detalle | Latencia prom. | Costo prom. |",
         "|---|---|---|---|---|",

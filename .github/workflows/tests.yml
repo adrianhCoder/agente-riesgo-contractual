@@ -85,6 +85,11 @@ jobs:
           print("OK: degradada con el padrón:", r["respuesta"][:160])
           PY
           curl -fsS localhost:8000/ | grep -q '<div id="root">'
+      - name: make ingest usa la base del contenedor
+        run: |
+          set -euo pipefail
+          make ingest | tee ingesta.txt
+          grep -q "sin_cambios" ingesta.txt && ! grep -q "nuevo" ingesta.txt
       - name: Logs si falla
         if: failure()
         run: docker compose logs --no-color

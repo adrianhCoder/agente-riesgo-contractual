@@ -1,6 +1,6 @@
 name: Evals
 
-# Llama al Gemini real (~US$0.04 por corrida): solo corre cuando cambia algo que afecta
+# Llama al Gemini real (~US$0.05 por corrida): solo corre cuando cambia algo que afecta
 # el comportamiento (prompts, lógica, modelos, datos o el propio eval) o a mano.
 # En PR comenta el resumen; con --estricto falla si recall < 0.9 o pasan < 80 % de los casos.
 on:

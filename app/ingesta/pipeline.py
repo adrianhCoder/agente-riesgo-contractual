@@ -132,8 +132,13 @@ def guardar_e_ingestar(texto: str, tipo: str, nombre: str, data_dir: Path, almac
         relativo = candidato
     ruta = data_dir / relativo
     anterior = ruta.read_text(encoding="utf-8") if ruta.exists() else None
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    ruta.write_text(contenido, encoding="utf-8")
+    try:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(contenido, encoding="utf-8")
+    except OSError as e:  # p. ej. data/ montado con otro dueño en Linux: mejor un mensaje claro que un 500
+        return ResultadoIngesta(archivo=relativo, estado="error", doc_id=doc.doc_id,
+                                error=f"No pude guardar {relativo} ({type(e).__name__}): revisa los permisos de data/. "
+                                      "En Linux con Docker: sudo chown -R 1000:1000 data logs")
     resultado = ingestar_texto(contenido, relativo, tipo, almacen, embedder)
     if resultado.estado == "error":
         if anterior is None:

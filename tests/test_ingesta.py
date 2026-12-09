@@ -311,3 +311,73 @@ def test_dos_archivos_con_el_mismo_documento_gana_el_mas_reciente(data_dir):
     assert primera["politicas/POL-04.md"] == segunda["politicas/POL-04.md"] == "duplicado"
     assert segunda["politicas/0-POL-04-corregida.md"] == "sin_cambios"  # no alterna entre los dos
     assert "45 días" in almacen.chunks_de("POL-04@v1")[0].texto
+
+
+# --------------------------------------------------------------------------- formatos de la sesión en vivo
+@pytest.mark.parametrize("metadatos", [
+    "Versión: 1 | Vigente desde: 2027-02-01 | Severidad: alta",
+    "Versión 1 | Vigente desde 2027-02-01 | Severidad alta",
+    "Versión: 1 - Vigente desde: 01/02/2027 - Severidad: Alta",
+    "Versión: 1, vigente a partir del 1 de febrero de 2027, severidad alta",
+    "Versión: 1 | Fecha de entrada en vigor: 2027-02-01 | Nivel de riesgo: alto",
+])
+def test_metadatos_de_politica_en_otros_formatos(metadatos):
+    doc, _ = parsear_politica(f"POL-09 — Seguros\n{metadatos}\n9.1 Póliza de responsabilidad civil.", "POL-09.md")
+    assert (doc.version, doc.vigente_desde, doc.severidad) == (1, date(2027, 2, 1), "alta")
+
+
+def test_metadatos_en_la_linea_del_titulo():
+    doc, chunks = parsear_politica("POL-09 — Seguros Versión: 1 | Vigente desde: 2027-02-01 | Severidad: alta\n"
+                                   "9.1 Póliza de responsabilidad civil.", "POL-09.md")
+    assert (doc.titulo, doc.version, doc.vigente_desde, doc.severidad) == ("Seguros", 1, date(2027, 2, 1), "alta")
+    assert [c.seccion for c in chunks] == ["9.1"]
+
+
+def test_metadatos_sin_dos_puntos_no_se_leen_de_la_prosa():
+    doc, _ = parsear_politica("POL-10 — Incidentes\nLos incidentes de severidad alta se notifican al comité.\n"
+                              "10.1 Notificar en 24 horas.", "POL-10.md")
+    assert doc.severidad == "media" and any("Sin severidad" in a for a in doc.metadata["advertencias"])
+    doc, _ = parsear_politica("POL-02 — Datos\nVersión: 1 | Vigente desde: 2024-02-01 | Estado: derogada el "
+                              "2026-01-15, sustituida por la versión 2 vigente desde 2026-01-15\n2.1 Algo.", "POL-02.md")
+    assert (doc.version, doc.vigente_desde, doc.estado) == (1, date(2024, 2, 1), "derogada")
+
+
+def test_fecha_de_vigencia_sin_dos_puntos_que_no_se_entiende_es_error():
+    with pytest.raises(ErrorDeFormato, match="No entendí la fecha"):
+        parsear_politica("POL-14 — X\nVersión 1 | Vigente a partir de su publicación | Severidad alta\n14.1 Algo.",
+                         "POL-14.md")
+
+
+def test_clausulas_con_ordinal_de_dos_palabras():
+    doc, chunks = parsear_contrato(
+        "C-09 — Mantenimiento\nPartes: Legalario y Mantenimientos del Centro, RFC MCE190101AB1\n"
+        "CLÁUSULA DÉCIMA.- Firma. Autógrafa.\nCLÁUSULA DÉCIMA PRIMERA.- Pago. A 10 días naturales.\n"
+        "CLÁUSULA DECIMOSEGUNDA.- Responsabilidad. Limitada.\nCLÁUSULA VIGÉSIMA OCTAVA BIS.- Otra.\n"
+        "DÉCIMO TERCERO.- Sin la palabra cláusula.", "C-09.md")
+    assert [c.seccion for c in chunks] == ["partes", "10", "11", "12", "28 bis", "13"]
+    assert chunks[2].texto == "Pago. A 10 días naturales." and doc.metadata["advertencias"] == []
+
+
+def test_renglon_con_forma_de_clausula_no_reconocida_se_avisa():
+    doc, chunks = parsear_contrato("C-09 — X\nPartes: A y B\nCláusula 1. Objeto. Algo.\n"
+                                   "CLÁUSULA ÚNICA BIS BIS.- Otra cosa.", "C-09.md")
+    assert [c.seccion for c in chunks] == ["partes", "1"]
+    assert any("forma de cláusula" in a for a in doc.metadata["advertencias"])
+
+
+@pytest.mark.parametrize("partes", [
+    "Partes: Legalario y Lexia Voz Servicios, RFC LVS200615QW4",
+    "PARTES\nLegalario y Lexia Voz Servicios, RFC LVS200615QW4",
+    "Partes del contrato: Legalario y Lexia Voz Servicios, RFC LVS200615QW4",
+    "Las partes: Legalario y Lexia Voz Servicios, RFC LVS200615QW4",
+    "Contratantes: Legalario y Lexia Voz Servicios, RFC LVS200615QW4",
+])
+def test_renglon_de_partes_en_otros_formatos(partes):
+    doc, chunks = parsear_contrato(f"C-05 — Transcripción\n{partes}\nCláusula 1. Objeto. Transcribir.", "C-05.md")
+    assert doc.metadata["partes"] == "Legalario y Lexia Voz Servicios, RFC LVS200615QW4"
+    assert [c.seccion for c in chunks] == ["partes", "1"] and doc.metadata["advertencias"] == []
+
+
+def test_contrato_sin_partes_se_avisa():
+    doc, _ = parsear_contrato("C-05 — Transcripción\nCláusula 1. Objeto. Transcribir.", "C-05.md")
+    assert any("Sin renglón de partes" in a for a in doc.metadata["advertencias"])

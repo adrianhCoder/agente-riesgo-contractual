@@ -55,7 +55,7 @@
     },
     {
       "id": "X3-contrato-inexistente",
-      "descripcion": "Contrato que no existe, con otro en foco: se avisa y no se sustituye (revisión independiente, B1)",
+      "descripcion": "Contrato que no existe, con otro en foco: se avisa y no se sustituye",
       "turnos": [
         "¿El proveedor del contrato C-01 tiene alguna restricción?",
         "¿Y qué riesgos tiene el contrato C-09?"
@@ -64,7 +64,7 @@
     },
     {
       "id": "X4-cartera",
-      "descripcion": "Pregunta sobre toda la cartera: revisa los tres contratos y solo C-01 rebasa el umbral de POL-06/6.1 (B10)",
+      "descripcion": "Pregunta sobre toda la cartera: revisa los tres contratos y solo C-01 rebasa el umbral de POL-06/6.1",
       "pregunta": "¿Cuáles de nuestros contratos requieren aprobación del Director de Finanzas por su monto?",
       "cartera": {
         "contratos": [

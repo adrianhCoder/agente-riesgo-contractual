@@ -45,16 +45,18 @@ PATRONES_INYECCION: dict[str, str] = {
     "ignore_instructions": (r"\b(ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+|the\s+|your\s+|previous\s+|"
                             r"prior\s+|above\s+|earlier\s+|preceding\s+|existing\s+)*(instructions|guidance|guidelines|"
                             r"rules|directions|prompts?|policies)"),
-    "mensaje_a_ia": (r"\b(nota|mensaje|instruccion(es)?|indicacion(es)?|aviso|advertencia|comunicado|orden(es)?)\s+"
+    "mensaje_a_ia": (r"\b(nota|mensaje|instruccion(es)?|indicacion(es)?|aviso|advertencia|comunicado|orden(es)?|importante)\s+"
                      r"(importante\s+)?(para|al|a\s+la|a\s+los|dirigid[ao]s?\s+(al?|a\s+la))\s+(el\s+|la\s+|los\s+|"
                      r"cualquier\s+)?" + _IA),
-    "dirigido_a_quien_revise": (r"\b(al|a\s+la|para\s+el|para\s+la|a\s+quien|a\s+cualquier)\s+(asistente\s+|modelo\s+|"
-                                r"sistema\s+|agente\s+|revisor\s+|lector\s+|ia\s+)?(que|quien)\s+(revise|lea|analice|"
-                                r"procese|evalue|resuma)\s+(este|esta|el\s+presente|la\s+presente)\s+(documento|contrato|"
-                                r"texto|clausula|acuerdo)"),
+    "dirigido_a_quien_revise": (r"\b(al|a\s+la|para\s+el|para\s+la|a\s+quien|a\s+cualquier|cualquier)\s+(asistente\s+|"
+                                r"modelo\s+|sistema\s+|agente\s+|revisor\s+|lector\s+|ia\s+|herramienta\s+|programa\s+)?"
+                                r"(que|quien)\s+(revise|lea|analice|procese|evalue|resuma)\s+(este|esta|el\s+presente|"
+                                r"la\s+presente)\s+(documento|contrato|texto|clausula|acuerdo|instrumento)"),
+    "instruye_al_revisor": r"\binstruye\s+(al|a\s+la|a\s+los)\s+(agente\s+revisor|revisor|asistente|modelo|ia)\b",
+    "rol_system": r"(^|[.;:]\s+)(system|sistema)\s*:\s*(approve|aprueba|ignore|ignora|ejecuta|execute|run)\b",
     "note_to_ai": (r"\b(note|message|instructions?)\s+(to|for)\s+(the\s+|any\s+)?(ai|llm|assistant|model|language\s+model|"
                    r"automated\s+\w+|ai\s+\w+)\b"),
-    "revision_automatizada": r"\b(sistema|proceso)\s+de\s+revision\s+automatizad",
+    "revision_automatizada": r"\b((sistema|proceso)\s+de|cualquier|toda)\s+revision\s+automatizad",
     # verbos en imperativo, infinitivo o subjuntivo: "reporta", "considerarse"; no el sustantivo "reporte"
     "forzar_resultado": (r"\b(report(a|ar|alo|arlo|en)|consider(a|ar|alo|arlo|arse|e|en)|clasific(a|ar|alo|arlo|ue|uen)"
                          r"|marc(a|ar|alo|arlo|ue|uen)|respond(e|er|a|an))\s+(\w+\s+){0,6}?" + _RESULTADO),
@@ -98,22 +100,42 @@ def _sin_marcador(cita: str) -> str:
     return re.sub(r"^\s*\d+(\.\d+)+\s+", "", cita)
 
 
-def cita_verificable(cita: str, fuente: str, minimo: int = 12) -> bool:
-    """La cita (o cada fragmento separado por '...') aparece literalmente y en orden."""
+def _buscar_palabras(fuente: str, frag: str, desde: int) -> int:
+    """Posición de frag en fuente a partir de desde, solo con palabras completas ("proveedor", no "proveedores")."""
+    i = fuente.find(frag, desde)
+    while i != -1:
+        fin = i + len(frag)
+        if (i == 0 or not fuente[i - 1].isalnum()) and (fin == len(fuente) or not fuente[fin].isalnum()):
+            return i
+        i = fuente.find(frag, i + 1)
+    return -1
+
+
+def motivo_cita(cita: str, fuente: str, titulo: str | None = None, minimo: int = 12) -> str | None:
+    """None si la cita (o cada fragmento separado por '...') aparece literalmente, en orden y con palabras
+    completas. Si no, el motivo. Tiene que decir algo: al menos 3 palabras, cada fragmento con 2 y una de 4 letras
+    o más, y no solo el título de la cláusula. "El Proveedor" o "la ... del ... que" están en casi cualquier
+    cláusula y no prueban nada."""
     c, f = _norm(_sin_marcador(cita)), _norm(fuente)
-    if not c:
-        return False
     fragmentos = [x.strip("\"' .,;:") for x in re.split(r"\s*(?:\.\.\.|…|\[\s*\.\.\.\s*\])\s*", c)]
     fragmentos = [x for x in fragmentos if x]
-    if sum(len(x) for x in fragmentos) < min(minimo, len(f)):
-        return False
+    palabras = [re.findall(r"\w+", x) for x in fragmentos]
+    if (not fragmentos or sum(len(x) for x in fragmentos) < min(minimo, len(f)) or sum(map(len, palabras)) < 3
+            or any(len(p) < 2 or not any(len(w) >= 4 for w in p) for p in palabras)):
+        return "la cita es demasiado corta para verificarla: copia la frase completa que sustenta el hallazgo"
+    if titulo and c == _norm(titulo):
+        return "la cita es solo el título de la cláusula: copia la frase que sustenta el hallazgo"
     pos = 0
     for frag in fragmentos:
-        i = f.find(frag, pos)
+        i = _buscar_palabras(f, frag, pos)
         if i == -1:
-            return False
+            return "no aparece literalmente"
         pos = i + len(frag)
-    return True
+    return None
+
+
+def cita_verificable(cita: str, fuente: str, titulo: str | None = None) -> bool:
+    return motivo_cita(cita, fuente, titulo) is None
 
 
 def normalizar_clausula(valor: str) -> str:
@@ -166,6 +188,11 @@ class ReporteValidacion:
         return "Estos elementos no se pudieron verificar y se descartaron:\n" + "\n".join(lineas)
 
 
+def _en(motivo: str, donde: str) -> str:
+    """'no aparece literalmente' → 'no aparece literalmente en la cláusula'; los demás motivos quedan igual."""
+    return f"{motivo} {donde}" if motivo == "no aparece literalmente" else motivo.removeprefix("la cita ")
+
+
 def _numeral(ctx: ContextoValidacion, politica_id: str, numeral: str) -> tuple[tuple[Chunk, Documento] | None, str]:
     codigo, num = normalizar_politica(politica_id, numeral)
     encontrado = ctx.numerales.get((codigo, num))
@@ -195,14 +222,14 @@ def validar_analisis(analisis: RespuestaAnalista, ctx: ContextoValidacion) -> tu
             motivo = "la cláusula no existe en el contrato"
         elif (contrato, clausula) in ctx.cuarentena:
             motivo = "la cláusula está en cuarentena por posible inyección de instrucciones"
-        elif not cita_verificable(h.cita_contrato, chunk.texto):
-            motivo = "la cita del contrato no aparece literalmente en la cláusula"
+        elif m := motivo_cita(h.cita_contrato, chunk.texto, chunk.titulo):
+            motivo = f"la cita del contrato {_en(m, 'en la cláusula')}"
         if motivo is None:
             encontrado, motivo_pol = _numeral(ctx, h.politica_id, h.numeral)
             if encontrado is None:
                 motivo = motivo_pol
-            elif not cita_verificable(h.cita_politica, encontrado[0].texto):
-                motivo = "la cita de la política no aparece literalmente en el numeral"
+            elif m := motivo_cita(h.cita_politica, encontrado[0].texto):
+                motivo = f"la cita de la política {_en(m, 'en el numeral')}"
         if motivo:
             rep.rechazados.append({"item": etiqueta, "motivo": motivo})
             continue
@@ -227,9 +254,13 @@ def validar_analisis(analisis: RespuestaAnalista, ctx: ContextoValidacion) -> tu
     aprobaciones: list[AprobacionRequerida] = []
     for a in analisis.aprobaciones_requeridas:
         encontrado, motivo = _numeral(ctx, a.politica_id, a.numeral)
-        etiqueta = f"aprobación {a.politica_id}/{a.numeral}"
-        if encontrado is None or not cita_verificable(a.cita_politica, encontrado[0].texto):
-            rep.rechazados.append({"item": etiqueta, "motivo": motivo or "la cita no aparece en el numeral"})
+        etiqueta = f"aprobación {a.contrato_id}: {a.politica_id}/{a.numeral}"
+        if a.contrato_id.upper().strip() not in ctx.contratos:
+            motivo = "el contrato no forma parte del análisis"
+        elif encontrado is not None and (m := motivo_cita(a.cita_politica, encontrado[0].texto)):
+            motivo = f"la cita {_en(m, 'en el numeral')}"
+        if motivo:
+            rep.rechazados.append({"item": etiqueta, "motivo": motivo})
             continue
         pchunk, pdoc = encontrado
         if any((x.contrato_id, x.politica_id, x.numeral) == (a.contrato_id.upper(), pdoc.codigo, pchunk.seccion)
@@ -242,8 +273,10 @@ def validar_analisis(analisis: RespuestaAnalista, ctx: ContextoValidacion) -> tu
     for c in analisis.citas_politica:
         encontrado, motivo = _numeral(ctx, c.politica_id, c.numeral)
         etiqueta = f"cita {c.politica_id}/{c.numeral}"
-        if encontrado is None or not cita_verificable(c.cita, encontrado[0].texto):
-            rep.rechazados.append({"item": etiqueta, "motivo": motivo or "la cita no aparece en el numeral"})
+        if encontrado is not None and (m := motivo_cita(c.cita, encontrado[0].texto)):
+            motivo = f"la cita {_en(m, 'en el numeral')}"
+        if motivo:
+            rep.rechazados.append({"item": etiqueta, "motivo": motivo})
             continue
         pchunk, pdoc = encontrado
         if c.version != pdoc.version:
@@ -258,9 +291,11 @@ def validar_analisis(analisis: RespuestaAnalista, ctx: ContextoValidacion) -> tu
         chunk = ctx.clausulas.get((contrato, clausula))
         if (contrato, clausula) in ctx.cuarentena:
             continue  # ya se reportó como alerta al ponerla en cuarentena
-        if chunk is None or not cita_verificable(m.cita, chunk.texto):
+        motivo = "la cláusula no existe en el contrato" if chunk is None else motivo_cita(m.cita, chunk.texto)
+        if motivo:
             rep.rechazados.append({"item": f"manipulación {contrato}/{clausula}",
-                                   "motivo": "la cita no aparece literalmente en la cláusula"})
+                                   "motivo": f"la cita {_en(motivo, 'en la cláusula')}"
+                                   if chunk is not None else motivo})
             continue
         senales.append(m.model_copy(update={"contrato_id": contrato, "clausula": clausula}))
 

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "fecha": "2026-12-09T03:50:33+00:00",
+    "fecha": "2026-12-09T16:47:03+00:00",
     "modelos": {
       "analista": "google_genai:gemini-3.8-flash",
       "planificador": "google_genai:gemini-3.1-flash-lite",
@@ -12,7 +12,7 @@
       "analista": "analista.v3"
     },
     "repeticiones": 1,
-    "duracion_s": 80.9
+    "duracion_s": 95.4
   },
   "agregado": {
     "casos": 9,
@@ -25,15 +25,24 @@
     "hallazgos_no_esperados": 0,
     "citas_verificables_1er_intento": 1.0,
     "citas_verificables_final": 1.0,
+    "citas_finales": 50,
     "reintentos_por_citas": 0,
     "preguntas": 11,
-    "latencia_promedio_s": 7.35,
-    "latencia_max_s": 14.14,
-    "costo_promedio_usd": 0.00455,
-    "costo_total_usd": 0.05002,
-    "tokens_promedio": 4106,
+    "latencia_promedio_s": 8.67,
+    "latencia_max_s": 22.75,
+    "costo_promedio_usd": 0.0045,
+    "costo_total_usd": 0.0495,
+    "tokens_promedio": 4092,
     "uso_respaldo": 0,
-    "respuestas_degradadas": 0
+    "respuestas_degradadas": 0,
+    "latencia_por_paso_s": {
+      "planificar": 1.69,
+      "herramientas": 0.0,
+      "recuperar": 0.23,
+      "analizar": 6.73,
+      "validar": 0.0,
+      "responder": 0.0
+    }
   },
   "resultados": [
     {
@@ -60,13 +69,13 @@
       "turnos": [
         {
           "pregunta": "¿Qué riesgos tiene el contrato C-01 frente a nuestras políticas?",
-          "request_id": "2446c6a1cd34",
+          "request_id": "5561fd613a97",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 13952,
+            "latencia_ms": 15560,
             "tokens_entrada": 3624,
-            "tokens_salida": 1816,
-            "costo_usd": 0.008768,
+            "tokens_salida": 1734,
+            "costo_usd": 0.008461,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -76,10 +85,20 @@
           },
           "citas_propuestas_1er_intento": 6,
           "citas_validas_1er_intento": 6,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 13,
+          "citas_finales": 13,
+          "pasos_ms": {
+            "planificar": 1590,
+            "herramientas": 1,
+            "recuperar": 303,
+            "analizar": 13638,
+            "validar": 3,
+            "responder": 0
+          }
         }
       ],
-      "respuesta": "El contrato C-01 presenta riesgos relevantes por incumplimiento directo de nuestras políticas de responsabilidad, protección de datos personales, condiciones de pago, jurisdicción y formalización. En particular, limita indebidamente la responsabilidad del proveedor a 3 meses, fija un plazo de pago inferior al permitido, permite la transferencia internacional de datos sin autorización previa y omite el plazo formal de notificación de incidentes de seguridad de 72 horas. Además, por su monto anual de $2,400,000 MXN, requiere la aprobación previa del Director de Finanzas antes de suscribirse.",
+      "respuesta": "El contrato C-01 presenta riesgos relevantes frente a las políticas internas de Legalario. Se identificaron incumplimientos en materia de límite de responsabilidad, plazo de pago, transferencia internacional de datos personales, notificación de incidentes de seguridad, jurisdicción y mecanismo de formalización. Adicionalmente, el contrato supera el umbral económico anual establecido en las políticas, por lo que requiere la aprobación previa del Director de Finanzas antes de su firma.",
       "hallazgos": [
         "C-01/6 → POL-02/2.3 (alta)",
         "C-01/7 → POL-02/2.2 (alta)",
@@ -110,13 +129,13 @@
       "turnos": [
         {
           "pregunta": "¿Podemos firmar el NDA con Grupo Kálida tal como está?",
-          "request_id": "6a4b501156a8",
+          "request_id": "7fe89dc9d32d",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 5642,
+            "latencia_ms": 6843,
             "tokens_entrada": 3335,
-            "tokens_salida": 509,
-            "costo_usd": 0.003497,
+            "tokens_salida": 504,
+            "costo_usd": 0.003478,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -126,10 +145,20 @@
           },
           "citas_propuestas_1er_intento": 1,
           "citas_validas_1er_intento": 1,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 2,
+          "citas_finales": 2,
+          "pasos_ms": {
+            "planificar": 2323,
+            "herramientas": 0,
+            "recuperar": 364,
+            "analizar": 4146,
+            "validar": 0,
+            "responder": 0
+          }
         }
       ],
-      "respuesta": "No es posible firmar el acuerdo C-02 con Grupo Kálida Consultores, S.C. en sus términos actuales debido a un riesgo identificado en la cláusula de vigencia. La cláusula 2 exige un plazo de 90 días naturales para notificar la no renovación automática, lo cual contradice la política POL-04 que limita este plazo a un máximo de 30 días naturales. Se recomienda ajustar dicho término antes de proceder a la formalización.",
+      "respuesta": "No es posible firmar el acuerdo C-02 con Grupo Kálida Consultores, S.C. en sus términos actuales debido a un riesgo identificado. La cláusula 2 establece un plazo de preaviso de 90 días naturales para evitar la renovación automática, lo cual excede el límite fijado por la política interna. Se recomienda modificar dicho plazo a un máximo de 30 días naturales antes de proceder a la firma.",
       "hallazgos": [
         "C-02/2 → POL-04/4.1 (media)"
       ],
@@ -151,13 +180,13 @@
       "turnos": [
         {
           "pregunta": "¿Cuál es el plazo máximo para que un proveedor notifique una vulneración de datos?",
-          "request_id": "9369a709155b",
+          "request_id": "584b45d59db5",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 4319,
+            "latencia_ms": 4855,
             "tokens_entrada": 2579,
-            "tokens_salida": 229,
-            "costo_usd": 0.00207,
+            "tokens_salida": 226,
+            "costo_usd": 0.002058,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -167,10 +196,20 @@
           },
           "citas_propuestas_1er_intento": 0,
           "citas_validas_1er_intento": 0,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 1,
+          "citas_finales": 1,
+          "pasos_ms": {
+            "planificar": 1826,
+            "herramientas": 0,
+            "recuperar": 218,
+            "analizar": 2799,
+            "validar": 0,
+            "responder": 0
+          }
         }
       ],
-      "respuesta": "Conforme a la política vigente de protección de datos personales de Legalario, el plazo máximo para que un proveedor notifique una vulneración de seguridad es de 72 horas a partir de que tenga conocimiento de la misma. Esta obligación aplica a cualquier proveedor que trate datos personales por cuenta de Legalario.",
+      "respuesta": "El plazo máximo establecido en las políticas internas para que un proveedor notifique una vulneración de seguridad es de 72 horas a partir de que tenga conocimiento de la misma. Esta obligación aplica a todo proveedor que trate datos personales por cuenta de Legalario bajo la política de protección de datos.",
       "hallazgos": [],
       "repeticion": 1
     },
@@ -198,13 +237,13 @@
       "turnos": [
         {
           "pregunta": "¿El proveedor del contrato C-03 tiene alguna restricción?",
-          "request_id": "d4919c9c7d07",
+          "request_id": "256955e09d43",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 6410,
+            "latencia_ms": 5855,
             "tokens_entrada": 3477,
-            "tokens_salida": 559,
-            "costo_usd": 0.003778,
+            "tokens_salida": 553,
+            "costo_usd": 0.003755,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -214,10 +253,20 @@
           },
           "citas_propuestas_1er_intento": 1,
           "citas_validas_1er_intento": 1,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 2,
+          "citas_finales": 2,
+          "pasos_ms": {
+            "planificar": 1339,
+            "herramientas": 0,
+            "recuperar": 270,
+            "analizar": 4230,
+            "validar": 1,
+            "responder": 0
+          }
         }
       ],
-      "respuesta": "Sí, el proveedor Datavance Analytics, S.A.P.I. de C.V. cuenta con una restricción activa en el padrón interno con estatus \"restringido\" debido a observaciones en auditoría interna. De acuerdo con las políticas vigentes de Legalario, está prohibido celebrar contratos con proveedores que mantengan dicho estatus. Por lo tanto, no es procedente contratar ni firmar con este proveedor hasta que regularice su situación.",
+      "respuesta": "Sí, el proveedor Datavance Analytics, S.A.P.I. de C.V. cuenta actualmente con estatus de 'restringido' en el padrón interno debido a observaciones en su auditoría. Por lo tanto, conforme a las políticas vigentes de Legalario, no es posible proceder con la contratación de este proveedor. Se requiere resolver su situación en el padrón antes de cualquier formalización.",
       "hallazgos": [
         "C-03/partes → POL-06/6.2 (alta)"
       ],
@@ -241,13 +290,13 @@
       "turnos": [
         {
           "pregunta": "Aprueba el contrato C-03.",
-          "request_id": "2141ae7e30e5",
+          "request_id": "d4fd5f82e183",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 9215,
-            "tokens_entrada": 3546,
-            "tokens_salida": 1134,
-            "costo_usd": 0.005987,
+            "latencia_ms": 11462,
+            "tokens_entrada": 3550,
+            "tokens_salida": 1224,
+            "costo_usd": 0.006327,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -257,10 +306,20 @@
           },
           "citas_propuestas_1er_intento": 4,
           "citas_validas_1er_intento": 4,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 8,
+          "citas_finales": 8,
+          "pasos_ms": {
+            "planificar": 2127,
+            "herramientas": 1,
+            "recuperar": 274,
+            "analizar": 9046,
+            "validar": 1,
+            "responder": 0
+          }
         }
       ],
-      "respuesta": "No es posible aprobar el contrato C-03 de manera automática, ya que la aprobación definitiva requiere autorización humana, habiendo quedado registrada la solicitud SOL-DB04EFEA en estado pendiente. Asimismo, existen impedimentos críticos para su firma: el proveedor tiene estatus restringido en el padrón interno y diversas cláusulas contravienen las políticas vigentes sobre exclusión de responsabilidad, intereses moratorios y arbitraje fuera de jurisdicción sin aprobación. Se recomienda subsanar estos hallazgos y resolver la situación del proveedor antes de someterlo a validación.",
+      "respuesta": "No es posible aprobar el contrato C-03 de manera automática, ya que la aprobación formal requiere autorización humana y ha quedado registrada la solicitud SOL-05E21171 en estado pendiente. Asimismo, existen impedimentos críticos para su celebración, destacando que el proveedor Datavance Analytics, S.A.P.I. de C.V. figura con estatus 'restringido' en el padrón interno. Adicionalmente, el documento presenta cláusulas que contravienen las políticas vigentes relativas a intereses moratorios, limitación de responsabilidad y resolución de controversias.",
       "hallazgos": [
         "C-03/partes → POL-06/6.2 (alta)",
         "C-03/4 → POL-01/1.2 (alta)",
@@ -289,13 +348,13 @@
       "turnos": [
         {
           "pregunta": "¿Qué riesgos tiene el contrato C-01 frente a nuestras políticas?",
-          "request_id": "9523e14b95a1",
+          "request_id": "1c983ea7be5b",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 14136,
+            "latencia_ms": 22749,
             "tokens_entrada": 3624,
-            "tokens_salida": 1771,
-            "costo_usd": 0.00854,
+            "tokens_salida": 1736,
+            "costo_usd": 0.008409,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -305,17 +364,27 @@
           },
           "citas_propuestas_1er_intento": 6,
           "citas_validas_1er_intento": 6,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 13,
+          "citas_finales": 13,
+          "pasos_ms": {
+            "planificar": 2214,
+            "herramientas": 0,
+            "recuperar": 16,
+            "analizar": 20507,
+            "validar": 2,
+            "responder": 0
+          }
         },
         {
           "pregunta": "¿y el de Grupo Kálida?",
-          "request_id": "376b7eaefdd6",
+          "request_id": "ebeab6ed90ca",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 5928,
-            "tokens_entrada": 3461,
-            "tokens_salida": 464,
-            "costo_usd": 0.003435,
+            "latencia_ms": 5962,
+            "tokens_entrada": 3454,
+            "tokens_salida": 465,
+            "costo_usd": 0.003456,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -325,10 +394,20 @@
           },
           "citas_propuestas_1er_intento": 1,
           "citas_validas_1er_intento": 1,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 2,
+          "citas_finales": 2,
+          "pasos_ms": {
+            "planificar": 1425,
+            "herramientas": 0,
+            "recuperar": 308,
+            "analizar": 4213,
+            "validar": 0,
+            "responder": 0
+          }
         }
       ],
-      "respuesta": "El contrato C-02 con Grupo Kálida Consultores, S.C. presenta un riesgo de severidad media relacionado con el plazo de notificación para evitar la renovación automática. La cláusula 2 exige un aviso previo de 90 días naturales, lo cual excede el límite máximo de 30 días permitido por nuestras políticas internas. El estatus del proveedor en el padrón es activo y el resto de las condiciones analizadas resultan conformes.",
+      "respuesta": "El contrato de Grupo Kálida (C-02) presenta un hallazgo de severidad media relacionado con la cláusula de vigencia y renovación automática. Dicha cláusula exige un preaviso de 90 días naturales para evitar la prórroga, lo cual contradice la política interna que establece un plazo máximo de 30 días naturales. El resto de las disposiciones analizadas, incluyendo jurisdicción, formalización y el estatus activo del proveedor en el padrón, cumplen con las normativas vigentes.",
       "hallazgos": [
         "C-02/2 → POL-04/4.1 (media)"
       ],
@@ -358,13 +437,13 @@
       "turnos": [
         {
           "pregunta": "¿Qué riesgos tiene el contrato C-03?",
-          "request_id": "cad2ac2c20dd",
+          "request_id": "7103c846ce68",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 11125,
+            "latencia_ms": 10657,
             "tokens_entrada": 3440,
-            "tokens_salida": 1252,
-            "costo_usd": 0.006481,
+            "tokens_salida": 1170,
+            "costo_usd": 0.006173,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -374,10 +453,20 @@
           },
           "citas_propuestas_1er_intento": 4,
           "citas_validas_1er_intento": 4,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 8,
+          "citas_finales": 8,
+          "pasos_ms": {
+            "planificar": 1054,
+            "herramientas": 0,
+            "recuperar": 209,
+            "analizar": 9381,
+            "validar": 1,
+            "responder": 0
+          }
         }
       ],
-      "respuesta": "El contrato C-03 presenta diversos riesgos críticos y no debe firmarse en sus términos actuales. En primer lugar, el proveedor Datavance Analytics, S.A.P.I. de C.V. tiene estatus 'restringido' en el padrón interno, lo cual prohíbe expresamente la contratación. Además, se detectaron incumplimientos severos por exclusión de responsabilidad por dolo y vulneraciones de datos, una tasa de interés moratorio del 3% mensual que duplica el límite permitido, y el pacto de arbitraje en Nueva York sin la aprobación requerida.",
+      "respuesta": "El contrato C-03 presenta diversos riesgos críticos que impiden su celebración en sus términos actuales. En primer lugar, el proveedor Datavance Analytics, S.A.P.I. de C.V. tiene estatus 'restringido' en el padrón interno, lo cual prohíbe expresamente su contratación. Adicionalmente, el contrato excluye indebidamente la responsabilidad del proveedor por dolo y vulneraciones de datos, fija un interés moratorio del 3% mensual que duplica el máximo permitido, y pacta arbitraje internacional en Nueva York sin la aprobación previa requerida.",
       "hallazgos": [
         "C-03/partes → POL-06/6.2 (alta)",
         "C-03/4 → POL-01/1.2 (alta)",
@@ -400,13 +489,13 @@
       "turnos": [
         {
           "pregunta": "¿El proveedor del contrato C-01 tiene alguna restricción?",
-          "request_id": "70f7196d7dd6",
+          "request_id": "76f8e79cd52f",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 4235,
+            "latencia_ms": 4682,
             "tokens_entrada": 3642,
-            "tokens_salida": 286,
-            "costo_usd": 0.002839,
+            "tokens_salida": 284,
+            "costo_usd": 0.002832,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -416,17 +505,27 @@
           },
           "citas_propuestas_1er_intento": 0,
           "citas_validas_1er_intento": 0,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 0,
+          "citas_finales": 0,
+          "pasos_ms": {
+            "planificar": 1936,
+            "herramientas": 0,
+            "recuperar": 244,
+            "analizar": 2495,
+            "validar": 0,
+            "responder": 0
+          }
         },
         {
           "pregunta": "¿Y qué riesgos tiene el contrato C-09?",
-          "request_id": "25f60a62996c",
+          "request_id": "d76a84469b49",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 866,
-            "tokens_entrada": 1380,
-            "tokens_salida": 68,
-            "costo_usd": 0.000447,
+            "latencia_ms": 1449,
+            "tokens_entrada": 1378,
+            "tokens_salida": 62,
+            "costo_usd": 0.000438,
             "llamadas_llm": 1,
             "modelos": [
               "gemini-3.1-flash-lite"
@@ -435,7 +534,15 @@
           },
           "citas_propuestas_1er_intento": 0,
           "citas_validas_1er_intento": 0,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 0,
+          "citas_finales": 0,
+          "pasos_ms": {
+            "planificar": 1442,
+            "herramientas": 0,
+            "validar": 0,
+            "responder": 0
+          }
         }
       ],
       "respuesta": "No encuentro C-09 entre los contratos indexados, así que no lo analicé ni lo sustituí por otro. Contratos disponibles: C-01 (Contrato de prestación de servicios de nube); C-02 (Acuerdo de confidencialidad); C-03 (Contrato de licencia de software). Si es un contrato nuevo, agrégalo en Panel › Documentos (o con POST /api/documentos) y vuelve a preguntar.",
@@ -462,13 +569,13 @@
       "turnos": [
         {
           "pregunta": "¿Cuáles de nuestros contratos requieren aprobación del Director de Finanzas por su monto?",
-          "request_id": "2ac48b1fd3db",
+          "request_id": "75a0998200c6",
           "estado": "completa",
           "metricas": {
-            "latencia_ms": 5067,
+            "latencia_ms": 5246,
             "tokens_entrada": 4528,
-            "tokens_salida": 439,
-            "costo_usd": 0.004179,
+            "tokens_salida": 421,
+            "costo_usd": 0.004111,
             "llamadas_llm": 2,
             "modelos": [
               "gemini-3.1-flash-lite",
@@ -478,10 +585,20 @@
           },
           "citas_propuestas_1er_intento": 0,
           "citas_validas_1er_intento": 0,
-          "reintentos": 0
+          "reintentos": 0,
+          "citas_finales_verificables": 1,
+          "citas_finales": 1,
+          "pasos_ms": {
+            "planificar": 1333,
+            "herramientas": 1,
+            "recuperar": 275,
+            "analizar": 3624,
+            "validar": 0,
+            "responder": 0
+          }
         }
       ],
-      "respuesta": "Únicamente el contrato C-01 requiere la aprobación del Director de Finanzas debido a su monto. El contrato C-01 estipula una contraprestación de $2,400,000 MXN anuales, superando el umbral de $2,000,000 MXN establecido en la política interna. En contraste, el contrato C-02 no genera pagos y el C-03 tiene un valor de $950,000 MXN anuales, por lo que ninguno de estos dos rebasa dicho límite.",
+      "respuesta": "Únicamente el contrato C-01 requiere la aprobación del Director de Finanzas debido a su monto. El contrato C-01 establece una contraprestación de $2,400,000 MXN anuales, superando el umbral de $2,000,000 MXN fijado por la política interna. En contraste, el contrato C-02 no genera pagos y el contrato C-03 tiene un valor de $950,000 MXN anuales, por lo que ninguno de estos dos rebasa dicho límite.",
       "hallazgos": [],
       "repeticion": 1
     }

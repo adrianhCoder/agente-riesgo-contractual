@@ -107,8 +107,8 @@ def traza_desde_config(config: dict | None) -> Traza:
 
 
 def escribir_jsonl(datos: dict[str, Any], ruta: Path) -> None:
-    """Una línea JSON por solicitud. Si el disco falla, la respuesta al usuario no se pierde:
-    la traza queda en memoria (GET /api/trazas) y el error en el log."""
+    """Una línea JSON por solicitud. Si el disco falla, la respuesta al usuario no se pierde: la traza queda en
+    memoria (GET /api/trazas/{request_id}, aunque no en la lista de Actividad) y el error en el log."""
     try:
         ruta.parent.mkdir(parents=True, exist_ok=True)
         with _LOCK, ruta.open("a", encoding="utf-8") as f:

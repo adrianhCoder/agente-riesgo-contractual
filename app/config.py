@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     langfuse_secret_key: str | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
 
+    # --- acceso: con ACCESO_CLAVE definida, toda la app pide usuario y contraseña (HTTP Basic),
+    #     salvo /api/salud. Obligatoria antes de publicar un enlace (make tunel).
+    acceso_usuario: str = "demo"
+    acceso_clave: str | None = None
+
     # --- arranque
     ingesta_al_iniciar: bool = True
 

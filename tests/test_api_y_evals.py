@@ -40,6 +40,22 @@ def test_api_flujo_de_aprobacion_humana_y_documentos(servicio, modelos):
         assert c.get("/api/trazas/no-existe").status_code == 404
 
 
+def test_contrasena_de_acceso_protege_todo_menos_salud(servicio):
+    servicio.settings = servicio.settings.model_copy(update={"acceso_usuario": "demo", "acceso_clave": "s3creta"})
+    with TestClient(crear_app(servicio)) as c:
+        assert c.get("/api/salud").status_code == 200  # monitoreo y HEALTHCHECK sin contraseña
+        sin = c.get("/api/documentos")
+        assert sin.status_code == 401 and sin.headers["www-authenticate"].startswith("Basic ")
+        for malas in [("demo", "otra"), ("otro", "s3creta"), ("demo", "")]:
+            assert c.get("/api/documentos", auth=malas).status_code == 401, malas
+        for cabecera in ["Basic %%%", "Basic /w==", "Basic abc", "Bearer s3creta"]:  # basura, no UTF-8, sin padding
+            assert c.get("/api/documentos", headers={"Authorization": cabecera}).status_code == 401, cabecera
+        # ni la acción más sensible pasa sin contraseña
+        resolver = c.post("/api/aprobaciones/x/resolver", json={"decision": "aprobar", "aprobador": "Ana Pérez"})
+        assert resolver.status_code == 401
+        assert len(c.get("/api/documentos", auth=("demo", "s3creta")).json()) == 11
+
+
 def _r(**kw) -> RespuestaFinal:
     return RespuestaFinal(request_id="r", thread_id="t", pregunta="p", **kw)
 

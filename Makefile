@@ -41,4 +41,9 @@ eval: ## evaluación sobre golden.json + casos extra (requiere GEMINI_API_KEY; ~
 lint: ## ruff
 	uv run ruff check app evals tests
 
-.PHONY: help run down reset-db setup api web ingest chat test test-pg eval lint
+tunel: ## enlace público temporal (Cloudflare) a la app en :8000; se niega si no pide contraseña
+	@test "$$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/documentos)" = 401 || { \
+	  echo "La app en :8000 no está arriba o no pide contraseña: define ACCESO_CLAVE en .env y reiníciala."; exit 1; }
+	cloudflared tunnel --url http://localhost:8000 --no-autoupdate
+
+.PHONY: help run down reset-db setup api web ingest chat test test-pg eval lint tunel

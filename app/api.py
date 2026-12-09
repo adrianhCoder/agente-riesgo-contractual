@@ -9,16 +9,22 @@ Endpoints:
   POST /api/aprobaciones/{id}/resolver    un humano aprueba o rechaza (única vía de ejecución)
   GET  /api/trazas/{request_id}           traza completa de una solicitud
   GET  /api/salud
+
+Con ACCESO_CLAVE definida, todo (interfaz, API y /docs) pide usuario y contraseña, salvo /api/salud.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
+import secrets
 from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -26,6 +32,22 @@ from app.config import RAIZ
 from app.servicio import Servicio
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+# Monitoreo y HEALTHCHECK de Docker: nunca piden contraseña (no exponen datos ni gastan la llave).
+RUTAS_ABIERTAS = {"/api/salud"}
+
+
+def credenciales_validas(cabecera: str | None, usuario: str, clave: str) -> bool:
+    """Valida `Authorization: Basic …` comparando en tiempo constante usuario y clave."""
+    if not cabecera or not cabecera.lower().startswith("basic "):
+        return False
+    try:
+        u, _, c = base64.b64decode(cabecera[6:].strip()).decode("utf-8").partition(":")
+    except (binascii.Error, UnicodeDecodeError):
+        return False
+    usuario_ok = secrets.compare_digest(u.encode(), usuario.encode())
+    clave_ok = secrets.compare_digest(c.encode(), clave.encode())
+    return usuario_ok and clave_ok
 
 
 class PreguntaIn(BaseModel):
@@ -61,6 +83,16 @@ def crear_app(servicio: Servicio | None = None) -> FastAPI:
     app = FastAPI(title="Agente de Riesgo Contractual (POC)", version="0.1.0", lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                        allow_methods=["*"], allow_headers=["*"])
+
+    @app.middleware("http")
+    async def pedir_contrasena(request: Request, call_next):
+        s = request.app.state.svc.settings
+        if (not s.acceso_clave or request.method == "OPTIONS" or request.url.path in RUTAS_ABIERTAS
+                or credenciales_validas(request.headers.get("authorization"), s.acceso_usuario, s.acceso_clave)):
+            return await call_next(request)
+        # el navegador muestra su cuadro de usuario y contraseña y luego la reenvía en cada llamada a /api
+        return PlainTextResponse("Se requiere usuario y contraseña.", status_code=401,
+                                 headers={"WWW-Authenticate": 'Basic realm="Agente de Riesgo Contractual", charset="UTF-8"'})
 
     def svc(request: Request) -> Servicio:
         return request.app.state.svc

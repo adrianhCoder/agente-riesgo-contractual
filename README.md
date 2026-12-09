@@ -34,15 +34,26 @@ solicitudes). Otros comandos (`make help`):
 
 | Comando | Qué hace |
 |---|---|
-| `make test` | 58 pruebas con LLM simulado, sin red ni costo (las 4 de PostgreSQL se omiten sin base) |
+| `make test` | 59 pruebas con LLM simulado, sin red ni costo (las 4 de PostgreSQL se omiten sin base) |
 | `make test-pg` | las mismas + integración real con PostgreSQL/pgvector (con `make run` arriba) |
 | `make eval` | evaluación sobre `golden.json` + casos extra con el modelo real (~US$0.04) |
 | `make ingest` | indexa `data/` (solo lo que cambió) |
 | `make chat` | conversación en la terminal, con memoria |
 | `make api` / `make web` | desarrollo local sin Docker (sin `DATABASE_URL` todo queda en memoria) |
+| `make tunel` | enlace público temporal a la app local, con un túnel de Cloudflare (ver abajo) |
 
 API: `POST /api/preguntar {pregunta, thread_id}` · `GET|POST /api/documentos` · `POST /api/reindexar` ·
 `GET /api/aprobaciones` · `POST /api/aprobaciones/{id}/resolver` · `GET /api/trazas/{request_id}` · documentación en `/docs`.
+
+### Compartir un enlace
+
+1. En `.env`, define `ACCESO_CLAVE` (y, si quieres, `ACCESO_USUARIO`; por omisión es `demo`) y levanta la app.
+2. Corre `make tunel`. Publica `http://localhost:8000` en una dirección `https://….trycloudflare.com` con un túnel rápido de
+   Cloudflare (requiere `cloudflared`; no necesita cuenta).
+
+El enlace funciona mientras tu computadora y la app estén prendidas, y cambia cada vez que se abre el túnel. `make tunel` se
+niega a abrirlo si la app no pide contraseña: sin ella, cualquiera con el enlace gastaría tu llave de Gemini, resolvería
+solicitudes y podría subir documentos. Solo `/api/salud` queda abierta, para el monitoreo.
 
 ## Arquitectura
 
@@ -358,7 +369,7 @@ como fallida una aprobación correcta. Se corrigió antes de comparar.
 ## Pruebas
 
 ```bash
-make test        # 58 pruebas, LLM simulado (tests/fakes.py), < 2 s
+make test        # 59 pruebas, LLM simulado (tests/fakes.py), < 2 s
 make test-pg     # + 4 de integración con PostgreSQL/pgvector
 ```
 
@@ -369,7 +380,7 @@ make test-pg     # + 4 de integración con PostgreSQL/pgvector
 | `test_ingesta.py` | formato del Anexo y con frontmatter, variantes de formato (separadores, fechas dd/mm/aaaa, Markdown, "PRIMERA.-"), vigencia (derogada, sustituida, futura), reindexación incremental por hash |
 | `test_recuperacion_contexto.py` | RRF, consulta FTS segura, el filtro de vigencia es lo que excluye a la v1, presupuesto y corte por puntaje, neutralización de etiquetas, cuarentena |
 | `test_grafo.py` | G5 nunca aprueba; acción no pedida bloqueada; la derogada nunca llega al modelo; reintento por cita; memoria entre turnos y aislamiento por hilo; respaldo; respuesta degradada; planificador caído; fuera de alcance; traza completa; análisis parcial declarado |
-| `test_api_y_evals.py` | flujo HTTP completo de aprobación (403 si el aprobador es "sistema", 409 si ya está resuelta), alta de documentos, trazas; métricas de la evaluación |
+| `test_api_y_evals.py` | flujo HTTP completo de aprobación (403 si el aprobador es "sistema", 409 si ya está resuelta), alta de documentos, trazas; contraseña de acceso (todo pide credenciales salvo `/api/salud`, encabezados inválidos rechazados); métricas de la evaluación |
 | `test_postgres.py` | pgvector da los mismos resultados que la búsqueda exacta con el filtro de vigencia, FTS en español, reindexado y borrado, cambio de modelo de embeddings, error claro por dimensión, solicitudes y memoria que sobreviven un reinicio |
 
 Para comprobar que las pruebas sí detectan regresiones se apagó, una a la vez, cada defensa:
@@ -439,8 +450,8 @@ media o numera los párrafos.
   idioma o un texto codificado pueden evadirlas; por eso las capas estructurales no dependen de él.
 - **Vinculación a la intención por palabras clave.** Se reconocen "aprueba", "autoriza", "firma" y "valida". Un "dale luz
   verde" no crea la solicitud: falla del lado seguro, pero falla.
-- **Identidad.** No hay autenticación: el aprobador es un nombre libre, y cualquiera con acceso a la API puede resolver una
-  solicitud.
+- **Identidad.** Solo hay una contraseña compartida opcional (`ACCESO_CLAVE`, HTTP Basic). No identifica a cada persona: el
+  aprobador sigue siendo un nombre libre, y cualquiera con la contraseña puede resolver una solicitud.
 - **Ingesta.** Solo acepta texto o Markdown (sin PDF ni DOCX) en español; la búsqueda léxica usa el diccionario `spanish`. Los
   tokens se estiman como caracteres/4.
 - **Ausencia de cláusulas.** Si a un contrato le falta una cláusula exigida, no hay texto que citar: va en "observaciones", no

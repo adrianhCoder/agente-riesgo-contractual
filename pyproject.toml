@@ -32,6 +32,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # el proyecto no se instala como paquete: así `pytest` encuentra `app` y `evals`
 markers = [
     "postgres: requiere un PostgreSQL con pgvector (DATABASE_URL); se omite si no hay",
 ]

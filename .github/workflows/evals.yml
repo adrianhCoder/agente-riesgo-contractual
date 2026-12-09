@@ -45,7 +45,7 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       FECHA_REFERENCIA: "2026-12-08"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Verificar secret
         id: llave
         run: |
@@ -55,7 +55,7 @@ jobs:
           else
             echo "hay=si" >> "$GITHUB_OUTPUT"
           fi
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         if: steps.llave.outputs.hay == 'si'
         with:
           enable-cache: true
@@ -70,7 +70,7 @@ jobs:
         run: test -f evals/results/resumen.md && cat evals/results/resumen.md >> "$GITHUB_STEP_SUMMARY" || true
       - name: Comentar el resumen en el PR
         if: always() && steps.llave.outputs.hay == 'si' && github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const fs = require('fs');
@@ -88,7 +88,7 @@ jobs:
             }
       - name: Subir resultados
         if: always() && steps.llave.outputs.hay == 'si'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: eval-results
           path: evals/results/

@@ -38,8 +38,8 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://riesgo:riesgo@localhost:5432/riesgo_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - name: Instalar dependencias
@@ -52,8 +52,8 @@ jobs:
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -67,7 +67,7 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Construir y levantar
         run: docker compose up -d --build --wait --wait-timeout 180
       - name: Prueba de humo sin llave de LLM

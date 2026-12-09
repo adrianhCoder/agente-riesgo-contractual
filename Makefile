@@ -2,7 +2,7 @@
 PG_TEST ?= postgresql://riesgo:riesgo@localhost:5433/riesgo_test
 
 help: ## lista los comandos
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
 
 run: ## levanta base + API + interfaz con Docker → http://localhost:8000
 	docker compose up --build
@@ -38,6 +38,9 @@ test-pg: ## pruebas + integración con PostgreSQL/pgvector (requiere `make run` 
 eval: ## evaluación sobre golden.json + casos extra (requiere GEMINI_API_KEY; ~US$0.04)
 	uv run python -m evals.run_golden
 
+eval-no-vistos: ## casos no vistos: documentos nuevos, versiones y ataques (requiere GEMINI_API_KEY; ~US$0.19)
+	uv run python -m evals.run_no_vistos
+
 lint: ## ruff
 	uv run ruff check app evals tests
 
@@ -46,4 +49,4 @@ tunel: ## enlace público temporal (Cloudflare) a la app en :8000; se niega si n
 	  echo "La app en :8000 no está arriba o no pide contraseña: define ACCESO_CLAVE en .env y reiníciala."; exit 1; }
 	cloudflared tunnel --url http://localhost:8000 --no-autoupdate
 
-.PHONY: help run down reset-db setup api web ingest chat test test-pg eval lint tunel
+.PHONY: help run down reset-db setup api web ingest chat test test-pg eval eval-no-vistos lint tunel

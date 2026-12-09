@@ -32,7 +32,7 @@ def settings(data_dir: Path, tmp_path: Path) -> Settings:
         embeddings_proveedor="hash", embeddings_dim=256,
         llm_analista="fake:analista", llm_planificador="fake:planificador", llm_respaldo="fake:respaldo",
         langfuse_public_key=None, langfuse_secret_key=None, fecha_referencia=date(2026, 12, 8),
-        prompt_analista="analista.v2", acceso_clave=None,
+        prompt_analista="analista.v3", acceso_clave=None,
     )
 
 

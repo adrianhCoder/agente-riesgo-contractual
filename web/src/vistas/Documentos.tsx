@@ -185,7 +185,7 @@ function Agregar({ onCambio }: { onCambio: () => void }) {
             <span>O súbelo</span>
             <input
               type="file"
-              accept=".md,.txt,.yaml,.yml"
+              accept=".md,.txt"
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;

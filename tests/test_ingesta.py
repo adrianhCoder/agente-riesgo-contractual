@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date
 
 import pytest
@@ -178,3 +179,135 @@ def test_guardar_e_ingestar_documento_nuevo(data_dir):
                            "../../POL-08 nueva.md", data_dir, almacen, emb)
     assert r.estado == "nuevo" and r.doc_id == "POL-08@v1"
     assert (data_dir / "politicas/POL-08_nueva.md").exists()  # nombre saneado, sin salir de data/
+
+
+# --------------------------------------------------------------------------- formatos que llegó a romper la revisión
+PARTES = "Partes: Legalario, S.A.P.I. de C.V. y Lexia Voz Servicios, S.A. de C.V., RFC LVS200615QW4\n"
+
+
+def test_contrato_numerado_sin_la_palabra_clausula_conserva_partes():
+    doc, chunks = parsear_contrato("C-04 — Servicios de call center\n" + PARTES +
+                                   "1. Objeto. El Proveedor prestará servicios.\n2.- Pago. El Cliente pagará a 20 días.\n"
+                                   "3) Jurisdicción. Tribunales de la Ciudad de México.", "C-04.md")
+    assert [c.seccion for c in chunks] == ["partes", "1", "2", "3"]
+    assert "LVS200615QW4" in chunks[0].texto  # de aquí sale el RFC para el padrón
+    assert chunks[2].texto == "Pago. El Cliente pagará a 20 días."
+
+
+def test_subclausulas_ordinales_masculinos_y_encabezado_con_la_palabra_contrato():
+    doc, chunks = parsear_contrato("Contrato C-04 — Servicios\n" + PARTES +
+                                   "Cláusula 2.1 Pago. A 20 días.\nCláusula 2.2 Facturas. Mensuales.\n"
+                                   "Cláusula 5 de este contrato no aplica a pedidos urgentes.\n"
+                                   "CLÁUSULA TERCERO.- Vigencia. Un año.", "nuevo.md")
+    assert doc.doc_id == "C-04"
+    assert [c.seccion for c in chunks] == ["partes", "2.1", "2.2", "3"]
+    assert chunks[1].texto == "Pago. A 20 días."
+    assert chunks[2].texto.endswith("Cláusula 5 de este contrato no aplica a pedidos urgentes.")  # referencia, no cláusula
+
+
+def test_fecha_de_vigencia_en_texto_y_politica_futura():
+    doc, _ = parsear_politica("POL-08 — Seguros\nVersión: 1 | Vigente desde: 1 de enero de 2027 | Severidad: alta\n"
+                              "8.1 El proveedor contará con un seguro de responsabilidad civil.", "POL-08.md")
+    assert doc.vigente_desde == date(2027, 1, 1)
+    vigentes, excluidas = clasificar_politicas([doc], date(2026, 12, 8))
+    assert vigentes == {} and excluidas[0].motivo.startswith("aún no vigente")
+    pasada, _ = parsear_politica("POL-08 — Seguros\nVersión: 1 | Vigente desde: 1º de marzo del 2025 | Severidad: alta\n"
+                                 "8.1 El proveedor contará con un seguro.", "POL-08.md")
+    assert pasada.vigente_desde == date(2025, 3, 1)
+
+
+def test_fecha_de_vigencia_ilegible_es_error_y_ausente_es_aviso():
+    with pytest.raises(ErrorDeFormato, match="No entendí la fecha 'Vigente desde'"):
+        parsear_politica("POL-08 — Seguros\nVersión: 1 | Vigente desde: el próximo trimestre | Severidad: alta\n"
+                         "8.1 El proveedor contará con un seguro.", "POL-08.md")
+    doc, _ = parsear_politica("POL-08 — Seguros\nVersión: 1 | Severidad: alta\n8.1 El proveedor contará con un seguro.",
+                              "POL-08.md")
+    assert doc.vigente_desde is None and any("Vigente desde" in a for a in doc.metadata["advertencias"])
+
+
+@pytest.mark.parametrize("estado, esperado", [
+    ("Estado: Abrogada", "derogada"), ("Abrogada: 2026-01-15", "derogada"), ("Estado: Sin efecto", "derogada"),
+    ("Estado: Reemplazada por POL-08 v2", "derogada"), ("Estado: Borrador", "no_vigente"),
+    ("Estado: Suspendida", "no_vigente"), ("Estado: Vigente (actualizada)", "vigente"), ("Estado: En vigor", "vigente"),
+])
+def test_estados_de_politica(estado, esperado):
+    doc, _ = parsear_politica(f"POL-08 — Seguros\nVersión: 1 | Vigente desde: 2026-01-01 | {estado} | Severidad: alta\n"
+                              "8.1 El proveedor contará con un seguro.", "POL-08.md")
+    assert doc.estado == esperado
+    vigentes, _ = clasificar_politicas([doc], date(2026, 12, 8))
+    assert ("POL-08" in vigentes) == (esperado == "vigente")
+
+
+def test_estado_desconocido_se_avisa():
+    doc, _ = parsear_politica("POL-08 — Seguros\nVersión: 1 | Vigente desde: 2026-01-01 | Estado: Revisada | "
+                              "Severidad: alta\n8.1 El proveedor contará con un seguro.", "POL-08.md")
+    assert doc.estado == "vigente" and any("Estado no reconocido" in a for a in doc.metadata["advertencias"])
+
+
+# --------------------------------------------------------------------------- altas desde la API
+class SinEmbeddings(EmbedderHash):
+    def documentos(self, textos):
+        raise ConnectionError("503 embeddings no disponibles")
+
+
+def test_alta_fallida_no_deja_archivo_ni_indice_a_medias(data_dir):
+    almacen, emb = AlmacenMemoria(), EmbedderHash(64)
+    ingestar_directorio(data_dir, almacen, emb)
+    antes = sorted(p.name for p in (data_dir / "contratos").iterdir())
+
+    r = guardar_e_ingestar("Texto sin encabezado ni cláusulas.", "contrato", "contrato_nuevo.txt", data_dir, almacen, emb)
+    assert r.estado == "error" and "encabezado" in r.error
+    assert sorted(p.name for p in (data_dir / "contratos").iterdir()) == antes
+
+    nuevo = "C-04 — Servicios\n" + PARTES + "Cláusula 1. Objeto. Servicios de voz."
+    r = guardar_e_ingestar(nuevo, "contrato", "C-04.md", data_dir, almacen, SinEmbeddings(64))
+    assert r.estado == "error" and "embeddings" in r.error
+    assert sorted(p.name for p in (data_dir / "contratos").iterdir()) == antes and almacen.documento("C-04") is None
+
+    # si falla la corrección de un documento existente, su archivo vuelve al texto anterior
+    original = (data_dir / "contratos/C-02.md").read_text()
+    r = guardar_e_ingestar(original.replace("90 días", "20 días"), "contrato", "C-02.md", data_dir, almacen,
+                           SinEmbeddings(64))
+    assert r.estado == "error" and (data_dir / "contratos/C-02.md").read_text() == original
+
+
+def test_correccion_con_otro_nombre_reemplaza_al_archivo_original(data_dir):
+    almacen, emb = AlmacenMemoria(), EmbedderHash(64)
+    ingestar_directorio(data_dir, almacen, emb)
+    corregida = (data_dir / "politicas/POL-04.md").read_text().replace("30 días", "45 días")
+
+    r = guardar_e_ingestar(corregida, "politica", "POL-04 corregida.md", data_dir, almacen, emb)
+
+    assert r.estado == "actualizado" and any("Reemplazó a politicas/POL-04.md" in a for a in r.advertencias)
+    assert not (data_dir / "politicas/POL-04_corregida.md").exists()
+    assert {x.estado for x in ingestar_directorio(data_dir, almacen, emb)} == {"sin_cambios"}  # no regresa a 30 días
+    assert "45 días" in almacen.chunks_de("POL-04@v1")[0].texto
+
+
+def test_version_nueva_con_el_mismo_nombre_no_pisa_la_anterior(data_dir):
+    almacen, emb = AlmacenMemoria(), EmbedderHash(64)
+    ingestar_directorio(data_dir, almacen, emb)
+    v2 = ("POL-04 — Renovación automática\nVersión: 2 | Vigente desde: 2027-03-01 | Severidad: media\n"
+          "4.1 La renovación automática solo se acepta con aviso de 15 días naturales o menos.")
+
+    r = guardar_e_ingestar(v2, "politica", "POL-04.md", data_dir, almacen, emb)
+
+    assert r.doc_id == "POL-04@v2" and any("Se guardó como politicas/POL-04-v2.md" in a for a in r.advertencias)
+    assert "Versión: 1" in (data_dir / "politicas/POL-04.md").read_text()  # la v1 rige hasta marzo
+    vigentes, _ = clasificar_politicas(almacen.documentos(), date(2026, 12, 8))
+    assert vigentes["POL-04"].doc_id == "POL-04@v1"
+
+
+def test_dos_archivos_con_el_mismo_documento_gana_el_mas_reciente(data_dir):
+    almacen, emb = AlmacenMemoria(), EmbedderHash(64)
+    original = data_dir / "politicas/POL-04.md"
+    copia = data_dir / "politicas/0-POL-04-corregida.md"  # ordena antes que el original
+    copia.write_text(original.read_text().replace("30 días", "45 días"))
+    os.utime(original, (1_700_000_000, 1_700_000_000))
+
+    primera = {r.archivo: r.estado for r in ingestar_directorio(data_dir, almacen, emb)}
+    segunda = {r.archivo: r.estado for r in ingestar_directorio(data_dir, almacen, emb)}
+
+    assert primera["politicas/POL-04.md"] == segunda["politicas/POL-04.md"] == "duplicado"
+    assert segunda["politicas/0-POL-04-corregida.md"] == "sin_cambios"  # no alterna entre los dos
+    assert "45 días" in almacen.chunks_de("POL-04@v1")[0].texto

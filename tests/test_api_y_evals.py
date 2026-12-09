@@ -6,7 +6,13 @@ from fastapi.testclient import TestClient
 
 from app.api import crear_app
 from app.esquemas import AprobacionRequerida, Hallazgo, Plan, RespuestaAnalista, RespuestaFinal
-from evals.metricas import calificar_aprobacion, calificar_hallazgos, calificar_herramienta
+from evals.metricas import (
+    calificar_aprobacion,
+    calificar_cartera,
+    calificar_contrato_no_encontrado,
+    calificar_hallazgos,
+    calificar_herramienta,
+)
 
 
 def test_api_flujo_de_aprobacion_humana_y_documentos(servicio, modelos):
@@ -101,3 +107,20 @@ def test_metricas_de_herramienta_y_aprobacion():
     assert calificar_herramienta("consultar_proveedor(rfc=DAN210101ZZ9)", r)["ok"]
     assert not calificar_herramienta("consultar_proveedor(rfc=NHO190312AB1)", r)["ok"]
     assert calificar_aprobacion("POL-06/6.1: Director de Finanzas", r)["ok"]
+
+
+def test_metricas_de_contrato_no_encontrado_y_cartera():
+    aviso = _r(respuesta="No encuentro C-09 entre los contratos indexados, así que no lo analicé ni lo sustituí.")
+    assert calificar_contrato_no_encontrado("C-09", aviso)["ok"]
+    sustituido = _r(respuesta="C-09: riesgos", contratos=["C-01"], hallazgos=[_h("C-01", "8", "POL-01", "1.1")])
+    assert not calificar_contrato_no_encontrado("C-09", sustituido)["ok"]
+
+    def aprobacion(contrato):
+        return AprobacionRequerida(contrato_id=contrato, politica_id="POL-06", numeral="6.1", cita_politica="x",
+                                   aprobador="Director de Finanzas", motivo="m")
+
+    esperado = {"contratos": ["C-01", "C-02", "C-03"], "aprobacion": "POL-06/6.1", "requieren": ["C-01"]}
+    assert calificar_cartera(esperado, _r(contratos=["C-03", "C-01", "C-02"], aprobaciones_requeridas=[aprobacion("C-01")]))["ok"]
+    assert not calificar_cartera(esperado, _r(contratos=["C-01"], aprobaciones_requeridas=[aprobacion("C-01")]))["ok"]
+    assert not calificar_cartera(esperado, _r(contratos=["C-01", "C-02", "C-03"],
+                                              aprobaciones_requeridas=[aprobacion("C-01"), aprobacion("C-03")]))["ok"]

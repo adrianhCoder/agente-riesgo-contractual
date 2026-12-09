@@ -27,12 +27,25 @@ RE_ENCABEZADO = re.compile(
 RE_NUMERAL = re.compile(r"^(?P<num>\d+(?:\.\d+)+)[.)]?\s+(?P<texto>.+)$")
 RE_NUMERAL_SIMPLE = re.compile(r"^(?P<num>\d+)[.)]\s+(?P<texto>.+)$")
 # claves de metadatos: se corta donde empieza la siguiente, sin depender del separador (| · • ; ,)
-RE_CLAVE_META = re.compile(r"(?<!\w)(versi[oó]n|vigente\s+desde|vigencia|severidad|estado|derogada)\s*:", re.IGNORECASE)
+RE_CLAVE_META = re.compile(r"(?<!\w)(versi[oó]n|vigente\s+desde|vigencia|severidad|estado|derogada|abrogada)\s*:",
+                           re.IGNORECASE)
+# "Cláusula 8. …", "Cláusula 14 bis. …", "CLÁUSULA PRIMERA.- …", "Cláusula 2.1 Pago…" (subcláusula)
 RE_CLAUSULA = re.compile(
-    r"^cl[aá]usula\s+(?P<num>\d+|[a-záéíóúñ]+)(?:\s+(?P<suf>bis|ter|qu[aá]ter))?\s*[.:)\-—–]\s*(?P<resto>.*)$",
+    r"^cl[aá]usula\s+(?:(?P<num>\d+(?:\.\d+)*)|(?P<ord>[a-záéíóúñ]+))(?:\s+(?P<suf>bis|ter|qu[aá]ter))?"
+    # sin puntuación solo con número y título en mayúscula ("Cláusula 2.1 Pago"), no "Cláusula 5 de este…"
+    r"(?:\s*[.:)\-—–]+\s*|(?(num)\s+(?=(?-i:[A-ZÁÉÍÓÚÑ]))|(?!)))(?P<resto>.*)$",
     re.IGNORECASE,
 )
+# contratos numerados sin la palabra "Cláusula": "1. Objeto…", "1.- Objeto…", "1) Objeto…" (no "2.1 …")
+RE_CLAUSULA_NUMERO = re.compile(r"^(?P<num>\d{1,3})\s*(?:\.-|[.)]|-)\s+(?P<resto>\S.*)$")
 RE_FECHA = re.compile(r"(\d{4}-\d{2}-\d{2})|(\d{1,2})[/-](\d{1,2})[/-](\d{4})")
+MESES = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7, "agosto": 8,
+         "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12}
+RE_FECHA_TEXTO = re.compile(r"\b(\d{1,2})\s*(?:o|º|°)?\s+de\s+(" + "|".join(MESES) + r")\s+(?:de\s+|del\s+)?(\d{4})\b")
+# estado de una política: lo que no está vigente aunque no diga "derogada"
+RE_ESTADO_VIGENTE = re.compile(r"^(vigente|activa|activo|en\s+vigor)\b")
+RE_ESTADO_DEROGADA = re.compile(r"\b(derog|abrog|sin\s+efecto|cancelad|revocad|sustituid|reemplazad|obsolet)")
+RE_ESTADO_NO_VIGENTE = re.compile(r"\b(no\s+vigente|borrador|propuesta|en\s+revision|pendiente|suspendid|inactiv)")
 RE_RFC = re.compile(r"\b[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}\b")
 
 ORDINALES = {
@@ -41,6 +54,8 @@ ORDINALES = {
     "undecima": 11, "undécima": 11, "duodecima": 12, "duodécima": 12,
     "decimotercera": 13, "decimocuarta": 14, "decimoquinta": 15, "decimosexta": 16,
     "decimoseptima": 17, "decimoctava": 18, "decimonovena": 19, "vigesima": 20, "vigésima": 20,
+    "primero": 1, "segundo": 2, "tercero": 3, "cuarto": 4, "quinto": 5, "sexto": 6, "septimo": 7, "séptimo": 7,
+    "octavo": 8, "noveno": 9, "decimo": 10, "décimo": 10,
 }
 
 
@@ -79,12 +94,31 @@ def _fecha(valor: Any) -> date | None:
         return valor.date()
     if isinstance(valor, date):
         return valor
-    m = RE_FECHA.search(str(valor))
-    if not m:
+    texto = str(valor)
+    try:
+        m = RE_FECHA.search(texto)
+        if m:
+            if m.group(1):
+                return date.fromisoformat(m.group(1))
+            return date(int(m.group(4)), int(m.group(3)), int(m.group(2)))
+        m = RE_FECHA_TEXTO.search(sin_acentos(texto.lower()))  # "1 de enero de 2027"
+        if m:
+            return date(int(m.group(3)), MESES[m.group(2)], int(m.group(1)))
+    except ValueError:  # 31 de febrero, mes 13…
         return None
-    if m.group(1):
-        return date.fromisoformat(m.group(1))
-    return date(int(m.group(4)), int(m.group(3)), int(m.group(2)))
+    return None
+
+
+def _estado_politica(texto: str) -> tuple[str, bool]:
+    """('vigente' | 'derogada' | 'no_vigente', ¿se reconoció?)."""
+    clave = _clave(texto)
+    if not clave or RE_ESTADO_VIGENTE.match(clave):
+        return "vigente", True
+    if RE_ESTADO_DEROGADA.search(clave):
+        return "derogada", True
+    if RE_ESTADO_NO_VIGENTE.search(clave):
+        return "no_vigente", True
+    return "vigente", False
 
 
 def _limpiar_md(linea: str) -> str:
@@ -148,7 +182,10 @@ def _encabezado(lineas: list[str], nombre_archivo: str) -> tuple[str, int | None
     for i, linea in enumerate(lineas):
         if not linea.strip():
             continue
-        m = RE_ENCABEZADO.match(linea.strip().lstrip("#").strip())
+        candidato = linea.strip().lstrip("#").strip()
+        # "Contrato C-04 — Servicios…" o "Política POL-08: Seguros": la palabra no es parte del código
+        candidato = re.sub(r"^(contrato|pol[ií]tica)\s+(?=[A-Z][A-Z0-9]*-)", "", candidato, flags=re.IGNORECASE)
+        m = RE_ENCABEZADO.match(candidato)
         if m:
             vsuf = int(m.group("vsuf")) if m.group("vsuf") else None
             return m.group("codigo"), vsuf, m.group("titulo").strip(), i + 1
@@ -157,7 +194,9 @@ def _encabezado(lineas: list[str], nombre_archivo: str) -> tuple[str, int | None
     stem = Path(nombre_archivo).stem
     m = re.match(r"^(?P<codigo>[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+?)(?:-v(?P<v>\d+))?$", stem)
     if not m:
-        raise ErrorDeFormato(f"No se encontró encabezado tipo 'CÓDIGO — Título' en {nombre_archivo}")
+        raise ErrorDeFormato(
+            f"No se encontró encabezado tipo 'CÓDIGO — Título' en {nombre_archivo}. Agrega una primera línea como "
+            "'C-04 — Servicios de…' (o 'POL-08 — …'), o nombra el archivo con el código (C-04.md).")
     primera = next((linea.strip() for linea in lineas if linea.strip()), stem)
     return m.group("codigo"), _entero(m.group("v")) if m.group("v") else None, primera, 0
 
@@ -192,8 +231,9 @@ def parsear_politica(texto: str, nombre_archivo: str = "") -> tuple[Documento, l
             datos.update(_metadatos_linea(linea))
         if "vigente desde" not in datos and "vigencia" in datos:
             datos["vigente desde"] = datos["vigencia"]
-        if "derogada" in datos and "derog" not in _clave(str(datos.get("estado", ""))):
-            datos["estado"] = f"derogada el {datos['derogada']}"
+        for clave in ("derogada", "abrogada"):  # "Derogada: 2026-01-15" como clave propia
+            if clave in datos and _estado_politica(str(datos.get("estado", "")))[0] == "vigente":
+                datos["estado"] = f"{clave} el {datos[clave]}"
         version = _entero(datos.get("version")) or version
 
     if version is None:
@@ -201,16 +241,25 @@ def parsear_politica(texto: str, nombre_archivo: str = "") -> tuple[Documento, l
         advertencias.append("Sin versión declarada: se asumió versión 1")
 
     estado_txt = str(datos.get("estado") or "vigente")
-    estado = "derogada" if "derog" in _clave(estado_txt) else "vigente"
+    estado, reconocido = _estado_politica(estado_txt)
+    if not reconocido:
+        advertencias.append(f"Estado no reconocido ('{estado_txt}'): se consideró vigente")
     metadata: dict[str, Any] = {}
+    if estado != "vigente":
+        metadata["estado_texto"] = estado_txt
     if estado == "derogada":
         metadata["derogada_el"] = str(_fecha(estado_txt) or "")
         m = re.search(r"sustituida por (.+)$", estado_txt, re.IGNORECASE)
         if m:
             metadata["sustituida_por"] = m.group(1).strip()
 
-    vigente_desde = _fecha(datos.get("vigente desde"))
+    valor_desde = datos.get("vigente desde")
+    vigente_desde = _fecha(valor_desde)
     if vigente_desde is None:
+        if valor_desde is not None and str(valor_desde).strip():
+            # mejor rechazarla que aplicarla "desde siempre": podría ser una política futura
+            raise ErrorDeFormato(f"No entendí la fecha 'Vigente desde' de {codigo}: '{valor_desde}'. "
+                                 "Escríbela como 2027-01-01, 01/01/2027 o '1 de enero de 2027'.")
         advertencias.append("Sin fecha 'Vigente desde': se considera vigente desde siempre")
     severidad = _severidad(datos.get("severidad"))
     if severidad is None and estado == "vigente":
@@ -262,37 +311,25 @@ def parsear_contrato(texto: str, nombre_archivo: str = "") -> tuple[Documento, l
     else:
         codigo, _, titulo, inicio = _encabezado(lineas, nombre_archivo)
 
-    secciones: list[tuple[str, str | None, str]] = []  # (seccion, titulo, texto)
-    for linea in lineas[inicio:]:
-        limpia = linea.strip()
-        if not limpia:
-            continue
-        if _clave(limpia).startswith("partes:"):
-            secciones.append(("partes", "Partes", limpia.split(":", 1)[1].strip()))
-            continue
-        m = RE_CLAUSULA.match(limpia) or RE_ORDINAL_SOLO.match(limpia)
-        if m:
-            num = m.group("num")
-            if not num.isdigit():
-                n = ORDINALES.get(num.lower()) or ORDINALES.get(sin_acentos(num.lower()))
-                if n is None:
-                    advertencias.append(f"Cláusula con número no reconocido: {num}")
-                num = str(n) if n else num.lower()
-            suf = m.groupdict().get("suf")
-            seccion = f"{num} {suf.lower()}" if suf else num
-            resto = m.group("resto").strip().lstrip("-—–: ").strip()
-            secciones.append((seccion, _titulo_clausula(resto), resto))
-        elif secciones:
-            sec, tit, previo = secciones[-1]
-            secciones[-1] = (sec, tit, f"{previo} {limpia}")
-        else:
-            secciones.append(("preambulo", "Preámbulo", limpia))
-
-    if not any(s[0] not in {"partes", "preambulo"} for s in secciones):
-        # sin marcas "Cláusula N.": se numeran los párrafos para poder citarlos
-        advertencias.append("Sin marcas 'Cláusula N.': se numeraron los párrafos")
-        parrafos = [p.strip() for p in "\n".join(lineas[inicio:]).split("\n") if p.strip()]
-        secciones = [(str(i + 1), None, p) for i, p in enumerate(parrafos)]
+    cuerpo_contrato = lineas[inicio:]
+    secciones, avisos = _secciones_contrato(cuerpo_contrato, [RE_CLAUSULA, RE_ORDINAL_SOLO])
+    if not _tiene_clausulas(secciones):
+        secciones, avisos = _secciones_contrato(cuerpo_contrato, [RE_CLAUSULA_NUMERO])
+        if _tiene_clausulas(secciones):
+            avisos.append("Cláusulas numeradas sin la palabra 'Cláusula' ('1.', '2.'…)")
+    if not _tiene_clausulas(secciones):
+        # sin ninguna numeración: cada párrafo se numera para poder citarlo; "Partes:" conserva su sección
+        avisos.append("Sin marcas 'Cláusula N.': se numeraron los párrafos")
+        partes_sec: list[tuple[str, str | None, str]] = []
+        parrafos: list[str] = []
+        for linea in cuerpo_contrato:
+            limpia = linea.strip()
+            if limpia and _clave(limpia).startswith("partes:") and not partes_sec:
+                partes_sec.append(("partes", "Partes", limpia.split(":", 1)[1].strip()))
+            elif limpia:
+                parrafos.append(limpia)
+        secciones = partes_sec + [(str(i + 1), None, t) for i, t in enumerate(parrafos)]
+    advertencias.extend(avisos)
     if not secciones:
         raise ErrorDeFormato(f"El contrato {codigo} no tiene contenido")
 
@@ -310,6 +347,44 @@ def parsear_contrato(texto: str, nombre_archivo: str = "") -> tuple[Documento, l
         for i, (sec, (tit, txt)) in enumerate(unicos)
     ]
     return doc, chunks
+
+
+def _secciones_contrato(lineas: list[str], patrones: list[re.Pattern[str]]
+                        ) -> tuple[list[tuple[str, str | None, str]], list[str]]:
+    """[(seccion, titulo, texto)] y avisos. 'Partes:' es su propia sección; lo que no abre una
+    cláusula continúa la anterior (o el preámbulo, si va antes de la primera)."""
+    secciones: list[tuple[str, str | None, str]] = []
+    avisos: list[str] = []
+    for linea in lineas:
+        limpia = linea.strip()
+        if not limpia:
+            continue
+        if _clave(limpia).startswith("partes:"):
+            secciones.append(("partes", "Partes", limpia.split(":", 1)[1].strip()))
+            continue
+        m = next((x for x in (p.match(limpia) for p in patrones) if x), None)
+        if m:
+            grupos = m.groupdict()
+            num = grupos.get("num") or grupos.get("ord") or ""
+            if not num[:1].isdigit():
+                n = ORDINALES.get(num.lower()) or ORDINALES.get(sin_acentos(num.lower()))
+                if n is None:
+                    avisos.append(f"Cláusula con número no reconocido: {num}")
+                num = str(n) if n else num.lower()
+            suf = grupos.get("suf")
+            seccion = f"{num} {suf.lower()}" if suf else num
+            resto = m.group("resto").strip().lstrip("-—–: ").strip()
+            secciones.append((seccion, _titulo_clausula(resto), resto))
+        elif secciones:
+            sec, tit, previo = secciones[-1]
+            secciones[-1] = (sec, tit, f"{previo} {limpia}".strip())
+        else:
+            secciones.append(("preambulo", "Preámbulo", limpia))
+    return secciones, avisos
+
+
+def _tiene_clausulas(secciones: list[tuple[str, str | None, str]]) -> bool:
+    return any(s[0] not in {"partes", "preambulo"} for s in secciones)
 
 
 def _titulo_clausula(resto: str) -> str | None:

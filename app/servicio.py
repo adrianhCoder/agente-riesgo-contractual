@@ -17,9 +17,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from app.almacen.base import Almacen
 from app.almacen.memoria import AlmacenMemoria
 from app.config import Settings, cargar_config_modelos, obtener_settings
-from app.esquemas import RespuestaFinal, SolicitudAprobacion
+from app.esquemas import AlertaSeguridad, RespuestaFinal, SolicitudAprobacion
 from app.grafo.construir import construir_grafo
-from app.grafo.nodos import Dependencias
+from app.grafo.nodos import Dependencias, respuesta_degradada
 from app.herramientas.catalogo import registro_por_defecto
 from app.herramientas.registro import Registro
 from app.ingesta.pipeline import guardar_e_ingestar, ingestar_directorio
@@ -141,11 +141,7 @@ class Servicio:
         except Exception as e:  # nunca se cuelga ni devuelve un 500 sin explicación
             logger.exception("Error no controlado en el grafo")
             traza.errores.append(f"grafo: {type(e).__name__}: {e}")
-            resultado = RespuestaFinal(
-                request_id=traza.request_id, thread_id=thread_id, pregunta=pregunta, estado="degradada",
-                error=f"{type(e).__name__}", respuesta="Ocurrió un error inesperado al procesar la solicitud.",
-            )
-            resultado.markdown = resultado.respuesta
+            resultado = self._respuesta_ante_error(traza, thread_id, pregunta, e)
         caracteres = self.embedder.caracteres_procesados - caracteres_previos
         precio = self.llm.config["precios_usd_por_millon"].get(getattr(self.embedder, "modelo", ""), {})
         tokens_emb = caracteres // 4
@@ -154,6 +150,35 @@ class Servicio:
         datos = traza.finalizar()
         resultado.metricas = datos["totales"]
         escribir_jsonl(datos, self.settings.trazas_path)
+        return resultado
+
+    def _respuesta_ante_error(self, traza: Traza, thread_id: str, pregunta: str, error: Exception) -> RespuestaFinal:
+        """Respuesta degradada con lo que sí se verificó antes de la falla (padrón, solicitudes
+        registradas, alertas), tomado de la traza de esta misma solicitud."""
+        herramientas = list(traza.herramientas)
+        solicitudes = []
+        for h in herramientas:
+            sid = (h.get("resultado") or {}).get("solicitud_id") if h.get("estado") == "pendiente_autorizacion" else None
+            s = self.almacen.solicitud(sid) if sid else None
+            if s and all(x.solicitud_id != s.solicitud_id for x in solicitudes):
+                solicitudes.append(s)
+        alertas = []
+        for a in traza.alertas:
+            try:
+                alerta = AlertaSeguridad.model_validate(a)
+            except ValueError:
+                continue
+            if alerta not in alertas:
+                alertas.append(alerta)
+        plan = traza.plan or {}
+        texto = respuesta_degradada(herramientas, solicitudes, alertas)
+        resultado = RespuestaFinal(
+            request_id=traza.request_id, thread_id=thread_id, pregunta=pregunta, estado="degradada",
+            error=type(error).__name__, tipo=plan.get("tipo") or "fuera_de_alcance",
+            contratos=plan.get("contrato_ids") or [], herramientas=herramientas, solicitudes=solicitudes,
+            alertas=alertas, respuesta=texto,
+        )
+        resultado.markdown = texto
         return resultado
 
     def traza(self, request_id: str) -> dict[str, Any] | None:

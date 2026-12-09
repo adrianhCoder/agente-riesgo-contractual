@@ -8,11 +8,14 @@ score = Σ 1 / (60 + rank). Cada resultado conserva sus puntajes originales para
 
 from __future__ import annotations
 
+import logging
+
 from app.almacen.base import Almacen
 from app.esquemas import ResultadoBusqueda
 from app.recuperacion.embeddings import Embedder
 
 K_RRF = 60
+logger = logging.getLogger("agente")
 
 
 def fusionar_rrf(
@@ -35,16 +38,26 @@ class Buscador:
         self.embedder = embedder
         self.k_candidatos = k_candidatos
 
-    def buscar(self, consultas: list[str], doc_ids: list[str], k: int) -> list[list[ResultadoBusqueda]]:
+    def buscar(self, consultas: list[str], doc_ids: list[str], k: int,
+               avisos: list[str] | None = None) -> list[list[ResultadoBusqueda]]:
         """Una lista de resultados por consulta. Los embeddings de todas las consultas se
-        piden en un solo lote (una llamada a la API aunque sean 12 cláusulas)."""
+        piden en un solo lote (una llamada a la API aunque sean 12 cláusulas).
+
+        Si la API de embeddings falla, la búsqueda sigue solo con texto completo y lo anota
+        en `avisos`: la respuesta pierde paráfrasis, pero no se cae ni pierde lo demás."""
         if not consultas or not doc_ids:
             return [[] for _ in consultas]
-        vectores = self.embedder.consultas(consultas)
+        try:
+            vectores: list[list[float] | None] = list(self.embedder.consultas(consultas))
+        except Exception as e:  # red, cuota, llave inválida: cualquier falla del proveedor
+            logger.warning("Embeddings no disponibles; búsqueda solo por texto: %s", e)
+            if avisos is not None:
+                avisos.append(f"embeddings no disponibles ({type(e).__name__}): búsqueda solo por texto completo")
+            vectores = [None] * len(consultas)
         cache_chunks: dict = {}
         salida: list[list[ResultadoBusqueda]] = []
         for consulta, vector in zip(consultas, vectores, strict=True):
-            vec = self.almacen.buscar_vector(vector, doc_ids, self.k_candidatos)
+            vec = self.almacen.buscar_vector(vector, doc_ids, self.k_candidatos) if vector is not None else []
             lex = self.almacen.buscar_texto(consulta, doc_ids, self.k_candidatos)
             resultados = []
             for cid, score, d in fusionar_rrf(vec, lex)[:k]:

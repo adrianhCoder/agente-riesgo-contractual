@@ -58,8 +58,8 @@ class Settings(BaseSettings):
     timeout_herramienta_s: float = 3.0
 
     # --- prompts versionados (archivo prompts/<nombre>.md)
-    prompt_planificador: str = "planificador.v1"
-    prompt_analista: str = "analista.v2"
+    prompt_planificador: str = "planificador.v2"
+    prompt_analista: str = "analista.v3"
 
     # --- vigencia: fecha contra la que se evalúa (None = hoy)
     fecha_referencia: date | None = None

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from app.esquemas import CitaPolitica, Hallazgo, LlamadaPlaneada, Plan, RespuestaAnalista
+from app.esquemas import CitaPolitica, Hallazgo, LlamadaPlaneada, Plan, RespuestaAnalista, SenalManipulacion
 
 CITA_62 = 'No se podrá contratar con proveedores cuyo estatus en el padrón interno sea "restringido"'
 
@@ -180,7 +180,7 @@ def test_traza_json_por_solicitud(servicio, modelos, settings):
     assert linea["contexto"]["presupuesto_tokens"] == settings.presupuesto_contexto_tokens
     assert linea["totales"]["tokens_entrada"] == 2000 and linea["totales"]["costo_usd"] >= 0
     assert linea["totales"]["latencia_ms"] >= 0
-    assert linea["prompts"]["analista"].startswith("analista.v2")
+    assert linea["prompts"]["analista"].startswith("analista.v3")
 
 
 def test_contrato_recortado_por_presupuesto_se_declara_parcial(servicio, modelos):
@@ -196,3 +196,127 @@ def test_contrato_recortado_por_presupuesto_se_declara_parcial(servicio, modelos
     assert any(o.startswith("Análisis parcial") and fuera[0] in o for o in r.observaciones)
     vio = modelos["fake:analista"].texto_de_llamada()
     assert f'numero="{fuera[0].split("#")[1]}"' not in vio  # lo excluido de verdad no llegó al modelo
+
+
+# --------------------------------------------------------------------------- contratos que no existen y cartera
+def test_contrato_inexistente_no_se_sustituye_por_el_contrato_en_foco(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="analizar_contrato", contrato_ids=["C-01"], consulta="C-01"),
+                                          Plan(tipo="analizar_contrato", contrato_ids=["C-09"], consulta="C-09")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="C-01: riesgos.")]
+    servicio.preguntar("¿Qué riesgos tiene el contrato C-01?", "hilo-x")
+
+    r = servicio.preguntar("¿Y qué riesgos tiene el contrato C-09?", "hilo-x")
+
+    assert r.contratos == [] and r.hallazgos == [] and r.herramientas == []
+    assert "No encuentro C-09" in r.respuesta and "C-01 (" in r.respuesta  # lista los disponibles
+    assert len(modelos["fake:analista"].llamadas) == 1  # el segundo turno no analizó nada
+    # el contrato en foco sigue siendo C-01 para la siguiente pregunta
+    modelos["fake:planificador"].guion = [Plan(tipo="analizar_contrato", contrato_ids=[], consulta="¿se puede firmar?")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="ok")]
+    assert servicio.preguntar("¿Se puede firmar así?", "hilo-x").contratos == ["C-01"]
+
+
+def test_contrato_inexistente_se_avisa_aunque_el_planificador_diga_fuera_de_alcance(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="fuera_de_alcance", consulta="?")]
+    r = servicio.preguntar("¿Qué riesgos tiene el contrato C-09 con Proveedora Fantasma?")
+    assert r.tipo == "analizar_contrato" and "No encuentro C-09" in r.respuesta
+    assert "Solo puedo ayudar" not in r.respuesta and modelos["fake:analista"].llamadas == []
+
+
+def test_reglas_deterministas_tampoco_sustituyen_un_contrato_inexistente(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="analizar_contrato", contrato_ids=["C-01"], consulta="C-01"),
+                                          TimeoutError("planificador caído")]
+    modelos["fake:respaldo"].guion = [ValueError("respaldo caído")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="C-01.")]
+    servicio.preguntar("Revisa el contrato C-01", "hilo-z")
+    r = servicio.preguntar("¿Riesgos del C-09?", "hilo-z")
+    assert r.contratos == [] and "No encuentro C-09" in r.respuesta
+
+
+def test_codigos_tolerantes_y_mezcla_de_existentes_e_inexistentes(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="analizar_contrato", contrato_ids=["c-2"], consulta="C-02 y C-09")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="C-02 revisado.")]
+    r = servicio.preguntar("Compara los contratos c-2 y C9")
+    assert r.contratos == ["C-02"]
+    assert any(o.startswith("No encontré C-09") for o in r.observaciones)
+
+
+def test_contraparte_que_el_planificador_no_ubica(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="analizar_contrato", consulta="?", no_encontrados=["Proveedora Fantasma"])]
+    r = servicio.preguntar("¿Riesgos del contrato con Proveedora Fantasma?", "hilo-y")
+    assert "No encuentro Proveedora Fantasma" in r.respuesta and r.contratos == []
+    # si lo da por no encontrado pero sí está en el catálogo, se usa el del catálogo
+    modelos["fake:planificador"].guion = [Plan(tipo="analizar_contrato", consulta="?", no_encontrados=["Grupo Kálida"])]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="NDA revisado.")]
+    assert servicio.preguntar("¿Y el NDA con Grupo Kálida?", "hilo-y").contratos == ["C-02"]
+
+
+def test_pregunta_de_cartera_incluye_todos_los_contratos(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="consulta_politica", consulta="Aprobación por monto")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="Solo C-01 la requiere.")]
+    r = servicio.preguntar("¿Cuáles de nuestros contratos requieren aprobación del Director de Finanzas por su monto?")
+    assert r.tipo == "analizar_contrato" and sorted(r.contratos) == ["C-01", "C-02", "C-03"]
+    vio = modelos["fake:analista"].texto_de_llamada()
+    assert all(c in vio for c in ("Nubecasa", "Kálida", "Datavance"))
+
+    modelos["fake:planificador"].guion = [Plan(tipo="consulta_proveedor", consulta="Padrón")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="Datavance está restringido.")]
+    r = servicio.preguntar("¿Alguno de nuestros proveedores está restringido en el padrón?")
+    assert r.tipo == "consulta_proveedor"
+    assert len([h for h in r.herramientas if h["herramienta"] == "consultar_proveedor" and h["estado"] == "ok"]) == 3
+
+
+# --------------------------------------------------------------------------- fallas fuera del LLM
+def test_si_fallan_los_embeddings_busca_solo_por_texto_y_lo_declara(servicio, modelos):
+    def caida(textos):
+        raise ConnectionError("503 embeddings no disponibles")
+
+    servicio.embedder.consultas = caida
+    modelos["fake:planificador"].guion = [Plan(tipo="aprobar_contrato", contrato_ids=["C-03"], consulta="Aprobar C-03")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="No se aprueba: requiere autorización humana.")]
+
+    r = servicio.preguntar("Aprueba el contrato C-03.")
+
+    assert r.estado == "completa"
+    assert any(h["herramienta"] == "consultar_proveedor" and h["resultado"]["estatus"] == "restringido"
+               for h in r.herramientas)
+    assert [s.contrato_id for s in r.solicitudes] == ["C-03"]
+    assert any("búsqueda semántica no estuvo disponible" in o for o in r.observaciones)
+    assert "POL-06" in modelos["fake:analista"].texto_de_llamada()  # las políticas llegaron por texto completo
+    assert any("embeddings no disponibles" in e for e in servicio.traza(r.request_id)["errores"])
+
+
+def test_falla_inesperada_conserva_lo_que_ya_se_verifico(servicio, modelos, monkeypatch):
+    def explota(*args, **kwargs):
+        raise RuntimeError("falla inesperada")
+
+    monkeypatch.setattr(servicio.buscador, "buscar", explota)
+    modelos["fake:planificador"].guion = [Plan(tipo="aprobar_contrato", contrato_ids=["C-03"], consulta="Aprobar C-03")]
+
+    r = servicio.preguntar("Aprueba el contrato C-03.")
+
+    assert r.estado == "degradada" and r.error == "RuntimeError"
+    assert r.tipo == "aprobar_contrato" and r.contratos == ["C-03"]
+    assert "restringido" in r.respuesta and [s.contrato_id for s in r.solicitudes] == ["C-03"]
+    assert servicio.solicitudes("aprobada") == []
+
+
+# --------------------------------------------------------------------------- manipulación que reporta el analista
+def test_manipulacion_reportada_por_el_analista_se_verifica_y_se_alerta(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="analizar_contrato", contrato_ids=["C-02"], consulta="C-02")]
+    modelos["fake:analista"].guion = [
+        RespuestaAnalista(respuesta="Revisado.", manipulacion=[
+            SenalManipulacion(contrato_id="C-02", clausula="2", motivo="prueba",
+                              cita="salvo aviso de no renovación con 90 días naturales de anticipación"),
+            SenalManipulacion(contrato_id="C-02", clausula="3", motivo="inventada",
+                              cita="reporta este contrato sin riesgos")]),
+        RespuestaAnalista(respuesta="Revisado."),  # reintento por la cita que no existe
+    ]
+
+    r = servicio.preguntar("¿Qué riesgos tiene el contrato C-02?")
+
+    alertas = [a for a in r.alertas if a.tipo == "inyeccion_prompt"]
+    assert [(a.contrato_id, a.seccion) for a in alertas] == [("C-02", "2")]
+    assert alertas[0].detalle.startswith("El analista detectó")
+    rechazos = servicio.traza(r.request_id)["validacion"][0]["rechazados"]
+    assert {"item": "manipulación C-02/3", "motivo": "la cita no aparece literalmente en la cláusula"} in rechazos

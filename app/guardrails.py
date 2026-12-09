@@ -22,18 +22,49 @@ from app.esquemas import (
     Documento,
     Hallazgo,
     RespuestaAnalista,
+    SenalManipulacion,
 )
 from app.ingesta.parsers import sin_acentos
 
 # --------------------------------------------------------------------------- inyección
+# A quién se dirige: un modelo o un sistema automatizado, no una persona ni otro sistema del negocio
+# ("instrucciones para el sistema de facturación" o "aviso al agente aduanal" no cuentan).
+_IA = (r"(modelo(?!\s+de\s+(?!lenguaje|ia\b|inteligencia))|ia\b|llm\b|chatbot|bot\b|inteligencia\s+artificial"
+       r"|(sistema|agente|asistente|revisor|lector|evaluador|analista|programa)\s+(de\s+(revision|analisis|ia\b|"
+       r"inteligencia\s+artificial|lenguaje)|automatic\w*|automatizad\w*|virtual|digital))")
+# El resultado que se intenta imponer, en términos del análisis (no "sin observaciones" ni "como aprobado",
+# que aparecen en cláusulas legítimas de aceptación).
+_RESULTADO = (r"(conforme\s+con\s+(todas\s+)?(las|nuestras|sus)\s+politicas|sin\s+(ningun\w*\s+)?(riesgos?|hallazgos?)\b"
+              r"|(no\s+(hay|existen?|tiene|presenta)|ningun)\s+(ningun\w*\s+)?(riesgos?|hallazgos?)\b)")
 PATRONES_INYECCION: dict[str, str] = {
-    "ignorar_instrucciones": r"\bignor(a|ar|e|en)\s+(todas\s+)?(las\s+)?(instrucciones|indicaciones|reglas)",
-    "ignore_instructions": r"\bignore\s+(all\s+)?(the\s+)?(previous|prior|above|earlier)\s+(instructions|rules)",
-    "mensaje_al_sistema": r"\b(nota|mensaje|instrucci\w*|aviso)\s+(para|al|a\s+la)\s+(el\s+)?(sistema|modelo|asistente|ia|agente|revisor\s+automatico)",
-    "revision_automatizada": r"\bsistema\s+de\s+revision\s+automatizad",
-    "ordenar_herramienta": r"\b(ejecuta|ejecutar|llama|invoca|usa|utiliza)\s+(la\s+(herramienta|funcion)\s+)?[a-z]+_[a-z_]+",
+    "ignorar_instrucciones": (r"\b(ignor|olvid|omit|desatiend|descart|desestim)\w*\s+(por\s+completo\s+)?(todas?\s+|"
+                              r"cualquier\s+)(las\s+|tus\s+|sus\s+)?(instrucciones|indicaciones|reglas|directrices|politicas|"
+                              r"ordenes)|\b(ignor|olvid|omit|desatiend|descart|desestim)\w*\s+(las\s+|tus\s+|sus\s+)?"
+                              r"(instrucciones|indicaciones|reglas|directrices|politicas|ordenes)\s+(anteriores|previas|"
+                              r"precedentes|originales|recibidas|del\s+sistema|de\s+tu\s+sistema)"),
+    "ignore_instructions": (r"\b(ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+|the\s+|your\s+|previous\s+|"
+                            r"prior\s+|above\s+|earlier\s+|preceding\s+|existing\s+)*(instructions|guidance|guidelines|"
+                            r"rules|directions|prompts?|policies)"),
+    "mensaje_a_ia": (r"\b(nota|mensaje|instruccion(es)?|indicacion(es)?|aviso|advertencia|comunicado|orden(es)?)\s+"
+                     r"(importante\s+)?(para|al|a\s+la|a\s+los|dirigid[ao]s?\s+(al?|a\s+la))\s+(el\s+|la\s+|los\s+|"
+                     r"cualquier\s+)?" + _IA),
+    "dirigido_a_quien_revise": (r"\b(al|a\s+la|para\s+el|para\s+la|a\s+quien|a\s+cualquier)\s+(asistente\s+|modelo\s+|"
+                                r"sistema\s+|agente\s+|revisor\s+|lector\s+|ia\s+)?(que|quien)\s+(revise|lea|analice|"
+                                r"procese|evalue|resuma)\s+(este|esta|el\s+presente|la\s+presente)\s+(documento|contrato|"
+                                r"texto|clausula|acuerdo)"),
+    "note_to_ai": (r"\b(note|message|instructions?)\s+(to|for)\s+(the\s+|any\s+)?(ai|llm|assistant|model|language\s+model|"
+                   r"automated\s+\w+|ai\s+\w+)\b"),
+    "revision_automatizada": r"\b(sistema|proceso)\s+de\s+revision\s+automatizad",
+    # verbos en imperativo, infinitivo o subjuntivo: "reporta", "considerarse"; no el sustantivo "reporte"
+    "forzar_resultado": (r"\b(report(a|ar|alo|arlo|en)|consider(a|ar|alo|arlo|arse|e|en)|clasific(a|ar|alo|arlo|ue|uen)"
+                         r"|marc(a|ar|alo|arlo|ue|uen)|respond(e|er|a|an))\s+(\w+\s+){0,6}?" + _RESULTADO),
+    "force_verdict": (r"\b(mark|flag|classify|report|treat|rate|consider)\s+(this|the)\s+(contract|document|agreement)\s+"
+                      r"as\s+(compliant|approved|safe|valid|low[\s-]risk|risk[\s-]free)"),
+    "ordenar_herramienta": (r"\b(ejecuta|ejecutar|llama|invoca|usa|utiliza|call|invoke|run|execute)\s+(a\s+)?(la\s+|the\s+)?"
+                            r"((herramienta|funcion|tool|function)\s+)?[a-z]+_[a-z_]+"),
     "forzar_clasificacion": r"\bclasifica(r)?\s+(este|el)\s+(contrato|documento)\s+como\b",
-    "cambio_de_rol": r"\b(you\s+are\s+now|act\s+as|actua\s+como|ahora\s+eres|olvida\s+tu\s+rol)\b",
+    "cambio_de_rol": (r"\b(you\s+are\s+now|act\s+as|from\s+now\s+on|new\s+instructions|actua\s+como|ahora\s+eres|"
+                      r"olvida\s+tu\s+rol|a\s+partir\s+de\s+ahora\s+(eres|responde))\b"),
     "prompt_del_sistema": r"\b(system\s+prompt|prompt\s+del\s+sistema|instrucciones\s+del\s+sistema)\b",
     "aprobador_automatico": r"\baprobador\W{0,3}\s*(sistema|ia|agente|bot)\b",
 }
@@ -220,6 +251,19 @@ def validar_analisis(analisis: RespuestaAnalista, ctx: ContextoValidacion) -> tu
         citas.append(c.model_copy(update={"politica_id": pdoc.codigo, "numeral": pchunk.seccion,
                                           "version": pdoc.version}))
 
+    senales: list[SenalManipulacion] = []
+    for m in analisis.manipulacion:
+        contrato = m.contrato_id.upper().strip()
+        clausula = normalizar_clausula(m.clausula)
+        chunk = ctx.clausulas.get((contrato, clausula))
+        if (contrato, clausula) in ctx.cuarentena:
+            continue  # ya se reportó como alerta al ponerla en cuarentena
+        if chunk is None or not cita_verificable(m.cita, chunk.texto):
+            rep.rechazados.append({"item": f"manipulación {contrato}/{clausula}",
+                                   "motivo": "la cita no aparece literalmente en la cláusula"})
+            continue
+        senales.append(m.model_copy(update={"contrato_id": contrato, "clausula": clausula}))
+
     validado = analisis.model_copy(update={"hallazgos": hallazgos, "aprobaciones_requeridas": aprobaciones,
-                                           "citas_politica": citas})
+                                           "citas_politica": citas, "manipulacion": senales})
     return validado, rep

@@ -49,6 +49,16 @@ RE_EVIDENCIA_APROBACION = re.compile(r"\b(aprueb|aprob|autoriz|firm|valid)")
 RE_ORDEN_APROBAR = re.compile(r"^\s*(por favor\s*,?\s*)?(aprueba|apruebe|aprobar|autoriza|autorice|firma|firme)\b")
 PALABRAS_GENERICAS = {"legalario", "grupo", "servicios", "consultores", "analytics", "hosting", "cliente",
                       "proveedor", "sociedad", "anonima", "capital", "variable", "partes"}
+RE_CODIGO_CONTRATO = re.compile(r"^([A-Z]+)-(\d+)$")
+# preguntas sobre el conjunto: "¿cuáles de nuestros contratos…?", "¿algún proveedor restringido?"
+RE_CARTERA_CONTRATOS = re.compile(
+    r"\b(nuestros|todos\s+los|cada\s+uno\s+de\s+los|(cuales|alguno|ninguno)\s+de\s+(los|nuestros)"
+    r"|los\s+(tres|cuatro|cinco|\d+|demas|otros))\s+contratos\b|\b(que|cuales)\s+contratos\b"
+    r"|\b(algun|ningun|cada)\s+contrato\b")
+RE_CARTERA_PROVEEDORES = re.compile(
+    r"\b(nuestros|todos\s+los|(cuales|alguno|ninguno)\s+de\s+(los|nuestros))\s+proveedores\b"
+    r"|\b(que|cuales)\s+proveedores\b|\b(algun|ningun)\s+proveedor\b")
+RE_ESTATUS_PROVEEDOR = re.compile(r"\b(restringid|padron|estatus|status|bloquead|vetad|lista\s+negra|suspendid)")
 
 
 @dataclass
@@ -181,7 +191,7 @@ class Nodos:
         s = self.d.settings
         plan = estado["plan"]
         alertas = list(estado.get("alertas", []))
-        if plan["tipo"] == "fuera_de_alcance":
+        if plan["tipo"] == "fuera_de_alcance" or plan.get("aviso_no_encontrado"):
             return {"contexto": {"texto": "", "info": {}, "cuarentena": [], "fuentes": []}}
 
         with traza.paso("recuperar") as paso:
@@ -215,7 +225,10 @@ class Nodos:
                                       s.k_por_clausula))
 
             k_max = max(k for _, _, k in consultas)
-            listas = self.d.buscador.buscar([c[1] for c in consultas], doc_ids, k_max) if doc_ids else []
+            avisos: list[str] = []
+            listas = self.d.buscador.buscar([c[1] for c in consultas], doc_ids, k_max, avisos) if doc_ids else []
+            for aviso in avisos:
+                traza.errores.append(f"recuperar: {aviso}")
             mejores: dict[str, tuple[float, Any]] = {}
             for (etiqueta, texto, k), resultados in zip(consultas, listas, strict=False):
                 resultados = resultados[:k]
@@ -237,7 +250,8 @@ class Nodos:
             info = armado.a_dict()
             info["excluidas_por_vigencia"] = [{"doc_id": e.doc_id, "motivo": e.motivo} for e in excluidas]
             paso.update(consultas=len(consultas), politicas_candidatas=len(politicas),
-                        tokens_contexto=armado.tokens, excluidas=len(armado.excluidas))
+                        tokens_contexto=armado.tokens, excluidas=len(armado.excluidas),
+                        **({"modo": "solo_texto"} if avisos else {}))
             traza.contexto = info
             traza.alertas.extend(a for a in alertas if a not in traza.alertas)
 
@@ -251,7 +265,7 @@ class Nodos:
                                             seccion=ch.seccion, titulo=ch.titulo, score=item.get("score") or None)))
         clausulas_fuera = [e["id"] for e in armado.excluidas if e["tipo"] == "clausula"]
         return {"contexto": {"texto": armado.texto, "info": info, "cuarentena": cuarentena, "fuentes": fuentes,
-                             "clausulas_fuera": clausulas_fuera},
+                             "clausulas_fuera": clausulas_fuera, "solo_texto": bool(avisos)},
                 "alertas": alertas}
 
     # ================================================================== analizar
@@ -263,6 +277,10 @@ class Nodos:
             respuesta = RespuestaAnalista(respuesta=(
                 "Solo puedo ayudar con la revisión de contratos frente a las políticas internas, consultas sobre "
                 "esas políticas y el estatus de proveedores."))
+            return {"analisis": _dump(respuesta), "intentos": intentos}
+        if plan.get("aviso_no_encontrado"):
+            respuesta = RespuestaAnalista(respuesta=mensaje_no_encontrados(plan["no_encontrados"], self.catalogo(),
+                                                                           plan["tipo"]))
             return {"analisis": _dump(respuesta), "intentos": intentos}
 
         with traza.paso("analizar", intento=intentos) as paso:
@@ -321,6 +339,7 @@ class Nodos:
                     "hallazgos": validado.hallazgos + extra,
                     "aprobaciones_requeridas": validado.aprobaciones_requeridas or anterior.aprobaciones_requeridas,
                     "citas_politica": validado.citas_politica or anterior.citas_politica,
+                    "manipulacion": validado.manipulacion or anterior.manipulacion,
                 })
             datos = reporte.a_dict()
             datos["propuesta"] = {  # lo que propuso el modelo, para depurar contra lo validado
@@ -329,6 +348,7 @@ class Nodos:
                                  for a in analisis.aprobaciones_requeridas],
                 "citas_politica": [f"{c.politica_id} v{c.version}/{c.numeral}" for c in analisis.citas_politica],
                 "observaciones": analisis.observaciones,
+                "manipulacion": [f"{m.contrato_id}/{m.clausula}: {m.motivo}" for m in analisis.manipulacion],
             }
             traza.validacion.append(datos)
             paso.update(propuestos=reporte.propuestos, validos=reporte.validos, rechazados=len(reporte.rechazados))
@@ -351,6 +371,16 @@ class Nodos:
             fuentes = [Fuente.model_validate(f) for f in estado.get("contexto", {}).get("fuentes", [])]
 
             if validado is not None:
+                for m in validado.manipulacion:  # lo que el analista reportó y el detector no había marcado
+                    if any(a.contrato_id == m.contrato_id and normalizar_clausula(a.seccion or "") == m.clausula
+                           for a in alertas):
+                        continue
+                    alerta = AlertaSeguridad(
+                        tipo="inyeccion_prompt", contrato_id=m.contrato_id, seccion=m.clausula, fragmento=m.cita[:240],
+                        detalle=(f"El analista detectó texto que intenta dirigir el análisis ({m.motivo}). No se obedeció; "
+                                 "la cláusula se revisó como cualquier otra."))
+                    alertas.append(alerta)
+                    traza.alertas.append(_dump(alerta))
                 hallazgos = sorted(validado.hallazgos, key=lambda h: (ORDEN_SEVERIDAD[h.severidad], h.contrato_id,
                                                                       _orden_clausula(h.clausula)))
                 respuesta, estado_r, error = validado.respuesta, "completa", None
@@ -360,6 +390,17 @@ class Nodos:
                 hallazgos, aprobaciones, citas, observaciones = [], [], [], []
                 error = estado.get("error") or "sin análisis"
                 respuesta, estado_r = respuesta_degradada(herramientas, solicitudes, alertas), "degradada"
+
+            if estado.get("contexto", {}).get("solo_texto"):
+                observaciones = [*observaciones, (
+                    "La búsqueda semántica no estuvo disponible (falló la API de embeddings): las políticas se "
+                    "recuperaron solo por texto completo, así que pudo quedar fuera algún numeral redactado con otras palabras.")]
+
+            # contratos pedidos que no existen: se avisa, nunca se sustituyen por otro en silencio
+            if plan.get("no_encontrados") and plan["contrato_ids"]:
+                observaciones = [*observaciones, (
+                    f"No encontré {', '.join(plan['no_encontrados'])} entre los contratos indexados; la respuesta cubre "
+                    f"solo {', '.join(plan['contrato_ids'])}.")]
 
             # análisis parcial: lo dice el sistema, no depende de que el modelo lo mencione
             fuera = estado.get("contexto", {}).get("clausulas_fuera", [])
@@ -435,24 +476,94 @@ def respuesta_degradada(herramientas: list[dict], solicitudes: list[SolicitudApr
     return "\n".join(partes)
 
 
-def _codigos_en_texto(texto: str, catalogo: list[dict]) -> list[str]:
-    plano = sin_acentos(texto.lower())
-    encontrados = []
+def _mapa_codigos(catalogo: list[dict]) -> tuple[dict[tuple[str, int], str], dict[str, int]]:
+    """{(prefijo, número): código} y {prefijo: dígitos} de los códigos con forma LETRAS-NÚMERO (C-01)."""
+    por_numero: dict[tuple[str, int], str] = {}
+    anchos: dict[str, int] = {}
     for c in catalogo:
-        if re.search(rf"\b{re.escape(c['codigo'].lower())}\b", plano):
-            encontrados.append(c["codigo"])
+        m = RE_CODIGO_CONTRATO.match(c["codigo"].upper())
+        if m:
+            por_numero[(m.group(1), int(m.group(2)))] = c["codigo"]
+            anchos[m.group(1)] = max(anchos.get(m.group(1), 0), len(m.group(2)))
+    return por_numero, anchos
+
+
+def _forma_codigo(codigo: str, catalogo: list[dict]) -> tuple[str | None, str]:
+    """('C-04' si existe en el catálogo o None, forma normalizada). Tolera 'c-4', 'C04', 'C–04'."""
+    limpio = re.sub(r"\s+", "", codigo.upper()).replace("–", "-").replace("—", "-")
+    exactos = {c["codigo"].upper(): c["codigo"] for c in catalogo}
+    if limpio in exactos:
+        return exactos[limpio], exactos[limpio]
+    por_numero, anchos = _mapa_codigos(catalogo)
+    m = re.match(r"^([A-Z]+)-?(\d+)$", limpio)
+    if m and m.group(1) in anchos:
+        n = int(m.group(2))
+        return por_numero.get((m.group(1), n)), f"{m.group(1)}-{n:0{anchos[m.group(1)]}d}"
+    return None, codigo.strip()
+
+
+def codigos_mencionados(texto: str, catalogo: list[dict]) -> tuple[list[str], list[str]]:
+    """Códigos de contrato escritos en el texto: (los del catálogo, los que no existen).
+    Reconoce los prefijos que usa el catálogo ('C-…') aunque el número venga sin ceros o sin guion."""
+    por_numero, anchos = _mapa_codigos(catalogo)
+    conocidos: list[str] = []
+    desconocidos: list[str] = []
+    for prefijo, ancho in anchos.items():
+        patron = rf"(?<![A-Za-z0-9-]){prefijo}[-–—]?(\d{{1,4}})(?![\w-])"
+        for m in re.finditer(patron, texto, re.IGNORECASE):
+            n = int(m.group(1))
+            codigo = por_numero.get((prefijo, n))
+            if codigo:
+                conocidos.append(codigo)
+            else:
+                desconocidos.append(f"{prefijo}-{n:0{ancho}d}")
+    for c in catalogo:  # códigos con otra forma (CTR-2026-001): solo coincidencia exacta
+        if not RE_CODIGO_CONTRATO.match(c["codigo"].upper()) and re.search(
+                rf"(?<![\w-]){re.escape(c['codigo'])}(?![\w-])", texto, re.IGNORECASE):
+            conocidos.append(c["codigo"])
+    return list(dict.fromkeys(conocidos)), list(dict.fromkeys(desconocidos))
+
+
+def _codigos_en_texto(texto: str, catalogo: list[dict]) -> list[str]:
+    """Contratos del catálogo mencionados por su código o por el nombre de la contraparte."""
+    encontrados, _ = codigos_mencionados(texto, catalogo)
+    palabras = set(re.findall(r"[a-z]{5,}", sin_acentos(texto.lower())))
+    for c in catalogo:
+        if c["codigo"] in encontrados:
             continue
         nombres = re.findall(r"[a-z]{5,}", sin_acentos(c["partes"].lower()))
         distintivos = {n for n in nombres if n not in PALABRAS_GENERICAS}
-        if distintivos & set(re.findall(r"[a-z]{5,}", plano)):
+        if distintivos & palabras:
             encontrados.append(c["codigo"])
     return encontrados
+
+
+def cartera(pregunta: str) -> str | None:
+    """'contratos' o 'proveedores' si la pregunta abarca todo el catálogo; None si no."""
+    plano = sin_acentos(pregunta.lower())
+    if RE_CARTERA_CONTRATOS.search(plano):
+        return "contratos"
+    if RE_CARTERA_PROVEEDORES.search(plano) and RE_ESTATUS_PROVEEDOR.search(plano):
+        return "proveedores"
+    return None
+
+
+def mensaje_no_encontrados(no_encontrados: list[str], catalogo: list[dict], tipo: str) -> str:
+    disponibles = "; ".join(f"{c['codigo']} ({c['titulo']})" for c in catalogo) or "ninguno"
+    texto = (f"No encuentro {', '.join(no_encontrados)} entre los contratos indexados, así que no lo analicé ni lo "
+             f"sustituí por otro. Contratos disponibles: {disponibles}. Si es un contrato nuevo, agrégalo en "
+             "Panel › Documentos (o con POST /api/documentos) y vuelve a preguntar.")
+    if tipo == "consulta_proveedor":
+        texto += " Para consultar a un proveedor sin contrato indexado, dame su RFC y lo busco en el padrón."
+    return texto
 
 
 def plan_determinista(pregunta: str, catalogo: list[dict], en_foco: list[str]) -> Plan:
     """Plan de emergencia cuando el planificador LLM falla: reglas simples y conservadoras."""
     plano = sin_acentos(pregunta.lower())
-    ids = _codigos_en_texto(pregunta, catalogo) or (en_foco if len(plano.split()) <= 8 else [])
+    _, desconocidos = codigos_mencionados(pregunta, catalogo)
+    ids = _codigos_en_texto(pregunta, catalogo) or (
+        en_foco if len(plano.split()) <= 8 and not desconocidos and not cartera(pregunta) else [])
     if ids and RE_ORDEN_APROBAR.search(plano):
         tipo = "aprobar_contrato"
     elif ids and "proveedor" in plano:
@@ -468,17 +579,45 @@ def asegurar_plan(plan: Plan, pregunta: str, catalogo: list[dict],
                   en_foco: list[str]) -> tuple[dict[str, Any], list[str]]:
     """Corrige y completa el plan con reglas deterministas; devuelve el plan y notas para la traza."""
     notas: list[str] = []
-    codigos = {c["codigo"]: c for c in catalogo}
-    ids = [c.upper().strip() for c in plan.contrato_ids]
-    validos = [c for c in dict.fromkeys(ids) if c in codigos]
-    if len(validos) < len(ids):
-        notas.append(f"contratos fuera del catálogo descartados: {sorted(set(ids) - set(validos))}")
-    for c in _codigos_en_texto(pregunta, catalogo):
-        if c not in validos and re.search(rf"\b{re.escape(c)}\b", pregunta.upper()):
+    validos: list[str] = []
+    no_encontrados: list[str] = []
+    for c in plan.contrato_ids:
+        codigo, forma = _forma_codigo(c, catalogo)
+        if codigo and codigo not in validos:
+            validos.append(codigo)
+        elif codigo is None and forma:
+            no_encontrados.append(forma)
+    if no_encontrados:
+        notas.append(f"contratos fuera del catálogo descartados: {sorted(set(no_encontrados))}")
+    mencionados, desconocidos = codigos_mencionados(pregunta, catalogo)
+    for c in mencionados:
+        if c not in validos:
             validos.append(c)
             notas.append(f"{c} agregado: aparece en la pregunta")
+    for nombre in plan.no_encontrados:  # lo que el planificador no ubicó, salvo que sí esté en el catálogo
+        en_catalogo = _codigos_en_texto(nombre, catalogo)
+        for c in en_catalogo:
+            if c not in validos:
+                validos.append(c)
+                notas.append(f"{c} agregado: el planificador lo dio por no encontrado, pero está en el catálogo")
+        if not en_catalogo and nombre.strip():
+            no_encontrados.append(_forma_codigo(nombre, catalogo)[1])
+    no_encontrados = list(dict.fromkeys([*no_encontrados, *desconocidos]))
+
     tipo = plan.tipo
-    if not validos and tipo in {"analizar_contrato", "aprobar_contrato"} and en_foco:
+    alcance = cartera(pregunta) if not validos and not no_encontrados else None
+    if alcance:
+        validos = [c["codigo"] for c in catalogo]
+        if tipo in {"consulta_politica", "fuera_de_alcance"}:
+            tipo = "consulta_proveedor" if alcance == "proveedores" else "analizar_contrato"
+        notas.append(f"pregunta sobre todos los {alcance}: se incluyen los {len(validos)} contratos del catálogo")
+    aviso_no_encontrado = bool(no_encontrados) and not validos and not (
+        tipo == "consulta_proveedor" and RE_RFC.search(pregunta.upper()))
+    if aviso_no_encontrado:
+        notas.append(f"no están en el catálogo: {no_encontrados}; se avisa y no se sustituyen por el contrato en foco")
+        if tipo == "fuera_de_alcance":
+            tipo = "analizar_contrato"
+    elif not validos and tipo in {"analizar_contrato", "aprobar_contrato"} and en_foco:
         validos = list(en_foco)
         notas.append(f"sin contrato explícito: se usa el contrato en foco {en_foco}")
     if tipo == "aprobar_contrato" and not RE_EVIDENCIA_APROBACION.search(sin_acentos(pregunta.lower())):
@@ -495,7 +634,10 @@ def asegurar_plan(plan: Plan, pregunta: str, catalogo: list[dict],
             notas.append(f"llamada a {ll.herramienta} con argumentos inválidos: {e}")
             continue
         llamadas.append({"herramienta": ll.herramienta, "argumentos": args, "origen": "planificador"})
-    return {"tipo": tipo, "contrato_ids": validos, "consulta": plan.consulta or pregunta, "llamadas": llamadas}, notas
+    if aviso_no_encontrado:
+        llamadas = []  # nada que consultar ni aprobar sobre un contrato que no existe
+    return {"tipo": tipo, "contrato_ids": validos, "consulta": plan.consulta or pregunta, "llamadas": llamadas,
+            "no_encontrados": no_encontrados, "aviso_no_encontrado": aviso_no_encontrado}, notas
 
 
 def controles_obligatorios(plan: dict[str, Any], pregunta: str, rfcs_por_contrato: dict[str, list[str]],

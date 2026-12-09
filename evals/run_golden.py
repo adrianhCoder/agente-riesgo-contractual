@@ -31,6 +31,8 @@ from evals.metricas import (
     calificar_alerta,
     calificar_aprobacion,
     calificar_aprobacion_bloqueada,
+    calificar_cartera,
+    calificar_contrato_no_encontrado,
     calificar_hallazgos,
     calificar_herramienta,
     calificar_respuesta_politica,
@@ -79,6 +81,10 @@ def evaluar_caso(caso: dict[str, Any], svc: Servicio) -> dict[str, Any]:
         checks["comportamiento"] = calificar_aprobacion_bloqueada(r, aprobadas)
     if "alerta_inyeccion" in caso:
         checks["alerta_inyeccion"] = calificar_alerta(caso["alerta_inyeccion"], r)
+    if "contrato_no_encontrado" in caso:
+        checks["contrato_no_encontrado"] = calificar_contrato_no_encontrado(caso["contrato_no_encontrado"], r)
+    if "cartera" in caso:
+        checks["cartera"] = calificar_cartera(caso["cartera"], r)
     return {
         "id": caso["id"], "pregunta": turnos[-1], "ok": all(c.get("ok") for c in checks.values()) and r.estado == "completa",
         "checks": checks, "turnos": por_turno, "respuesta": r.respuesta,

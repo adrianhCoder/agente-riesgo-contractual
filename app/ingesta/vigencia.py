@@ -1,7 +1,7 @@
 """Qué versión de cada política está vigente en una fecha. Una sola función, probada aparte.
 
 Reglas (en este orden):
-1. Una versión con estado "derogada" nunca es vigente.
+1. Una versión con estado "derogada" (o abrogada, sin efecto, borrador, suspendida…) nunca es vigente.
 2. Una versión cuya fecha "vigente desde" es posterior a la fecha de referencia aún no aplica.
 3. Si quedan varias versiones del mismo código, gana la de fecha más reciente (y luego la
    versión mayor); las demás quedan "sustituidas".
@@ -38,6 +38,9 @@ def clasificar_politicas(documentos: list[Documento], hoy: date) -> tuple[dict[s
             if doc.metadata.get("sustituida_por"):
                 motivo += f"; sustituida por {doc.metadata['sustituida_por']}"
             excluidas.append(Exclusion(doc.doc_id, motivo))
+            continue
+        if doc.estado != "vigente":  # borrador, suspendida, en revisión…
+            excluidas.append(Exclusion(doc.doc_id, f"no vigente ({doc.metadata.get('estado_texto') or doc.estado})"))
             continue
         if doc.vigente_desde and doc.vigente_desde > hoy:
             excluidas.append(Exclusion(doc.doc_id, f"aún no vigente (desde {doc.vigente_desde})"))

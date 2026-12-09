@@ -40,6 +40,23 @@ def test_api_flujo_de_aprobacion_humana_y_documentos(servicio, modelos):
         assert c.get("/api/trazas/no-existe").status_code == 404
 
 
+def test_api_lista_trazas_la_mas_reciente_primero_y_por_conversacion(servicio, modelos):
+    modelos["fake:planificador"].guion = [Plan(tipo="consulta_politica", contrato_ids=[], consulta="plazo"),
+                                          Plan(tipo="consulta_politica", contrato_ids=[], consulta="mora")]
+    modelos["fake:analista"].guion = [RespuestaAnalista(respuesta="72 horas."), RespuestaAnalista(respuesta="1.5%.")]
+    with TestClient(crear_app(servicio)) as c:
+        assert c.get("/api/trazas").json() == []
+        a = c.post("/api/preguntar", json={"pregunta": "¿Plazo para notificar?", "thread_id": "hilo-a"}).json()
+        b = c.post("/api/preguntar", json={"pregunta": "¿Mora máxima?", "thread_id": "hilo-b"}).json()
+        todas = c.get("/api/trazas").json()
+        assert [t["request_id"] for t in todas] == [b["request_id"], a["request_id"]]
+        assert todas[0]["tipo"] == "consulta_politica" and todas[0]["pregunta"] == "¿Mora máxima?"
+        assert {"latencia_ms", "tokens_entrada", "costo_usd"} <= set(todas[0]["totales"])
+        assert [t["request_id"] for t in c.get("/api/trazas", params={"thread_id": "hilo-a"}).json()] == [a["request_id"]]
+        assert len(c.get("/api/trazas", params={"limite": 1}).json()) == 1
+        assert c.get("/api/trazas", params={"limite": 0}).status_code == 422
+
+
 def test_contrasena_de_acceso_protege_todo_menos_salud(servicio):
     servicio.settings = servicio.settings.model_copy(update={"acceso_usuario": "demo", "acceso_clave": "s3creta"})
     with TestClient(crear_app(servicio)) as c:

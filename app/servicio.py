@@ -25,7 +25,15 @@ from app.herramientas.registro import Registro
 from app.ingesta.pipeline import guardar_e_ingestar, ingestar_directorio
 from app.ingesta.vigencia import clasificar_politicas
 from app.llm import FabricaLLM
-from app.observabilidad import Traza, buscar_en_jsonl, callbacks_langfuse, escribir_jsonl, obtener, registrar
+from app.observabilidad import (
+    Traza,
+    buscar_en_jsonl,
+    callbacks_langfuse,
+    escribir_jsonl,
+    obtener,
+    recientes_de_jsonl,
+    registrar,
+)
 from app.prompts import cargar_prompt
 from app.recuperacion.buscador import Buscador
 from app.recuperacion.embeddings import Embedder, EmbedderGemini, EmbedderHash
@@ -153,6 +161,22 @@ class Servicio:
         if t.request_id == request_id:
             return t.a_dict()
         return buscar_en_jsonl(self.settings.trazas_path, request_id)
+
+    def trazas(self, limite: int = 200, thread_id: str | None = None) -> list[dict[str, Any]]:
+        """Resumen de las solicitudes más recientes (para el panel de actividad), la última primero."""
+        resumen = []
+        for t in recientes_de_jsonl(self.settings.trazas_path):
+            if thread_id and t.get("thread_id") != thread_id:
+                continue
+            plan = t.get("plan") or {}
+            resumen.append({
+                "request_id": t.get("request_id"), "thread_id": t.get("thread_id"), "fecha": t.get("fecha"),
+                "pregunta": t.get("pregunta", ""), "tipo": plan.get("tipo"), "contratos": plan.get("contrato_ids", []),
+                "totales": t.get("totales", {}), "alertas": len(t.get("alertas", [])), "errores": len(t.get("errores", [])),
+            })
+            if len(resumen) >= limite:
+                break
+        return resumen
 
     # ------------------------------------------------------------------ aprobaciones (humanas)
     def solicitudes(self, estado: str | None = None) -> list[SolicitudAprobacion]:

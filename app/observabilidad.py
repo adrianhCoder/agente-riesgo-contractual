@@ -14,6 +14,7 @@ import logging
 import threading
 import time
 import uuid
+from collections import deque
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -126,6 +127,21 @@ def buscar_en_jsonl(ruta: Path, request_id: str) -> dict[str, Any] | None:
             if f'"request_id": "{request_id}"' in linea:
                 return json.loads(linea)
     return None
+
+
+def recientes_de_jsonl(ruta: Path, maximo: int = 5000) -> list[dict[str, Any]]:
+    """Las últimas `maximo` trazas, la más reciente primero. Una línea dañada se omite."""
+    if not ruta.exists():
+        return []
+    with ruta.open(encoding="utf-8") as f:
+        lineas = deque((linea for linea in f if linea.strip()), maxlen=maximo)
+    trazas = []
+    for linea in reversed(lineas):
+        try:
+            trazas.append(json.loads(linea))
+        except json.JSONDecodeError:
+            logger.warning("Línea de traza ilegible en %s", ruta)
+    return trazas
 
 
 # --------------------------------------------------------------------------- Langfuse (opcional)

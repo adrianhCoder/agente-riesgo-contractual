@@ -18,7 +18,36 @@ Resultados en `golden.json` más 2 casos propios, con 3 repeticiones por caso:
 
 Detalle en [Evaluación](#evaluación).
 
-![Interfaz: hallazgos de C-03, alerta de inyección y solicitud pendiente](docs/interfaz.png)
+La interfaz tiene dos pantallas:
+
+- **Chat** (`/`): la conversación, con una mascota (un rombo que piensa mientras el agente trabaja y se alegra o se alarma con la
+  respuesta). Cada respuesta muestra:
+  - los hallazgos con sus citas, severidad y recomendación;
+  - las aprobaciones internas;
+  - el padrón;
+  - las alertas de seguridad;
+  - las fuentes;
+  - una línea con tiempo, tokens y costo.
+
+  "Ver detalle →" abre esa pregunta en el panel.
+- **Panel** (`/#/panel`): todo desglosado.
+  - *Actividad*: costo, tokens y latencia de cada pregunta, con la mediana y el p95.
+  - El detalle de cada traza:
+    - en qué se fue el tiempo;
+    - las llamadas al modelo;
+    - el plan y las herramientas;
+    - el contexto con su presupuesto;
+    - la recuperación con sus puntajes;
+    - la validación;
+    - el JSON completo.
+  - *Aprobaciones*: las decide una persona.
+  - *Documentos*: políticas con su vigencia, contratos, alta y reindexado.
+
+![Chat: análisis de C-01 con 6 hallazgos citados](docs/interfaz.png)
+
+![Panel: detalle de una pregunta, con su costo y en qué se fue el tiempo](docs/panel.png)
+
+<img src="docs/celular.png" width="300" alt="En el celular: alerta de inyección en C-03">
 
 ## Cómo correrlo
 
@@ -34,7 +63,7 @@ solicitudes). Otros comandos (`make help`):
 
 | Comando | Qué hace |
 |---|---|
-| `make test` | 59 pruebas con LLM simulado, sin red ni costo (las 4 de PostgreSQL se omiten sin base) |
+| `make test` | 60 pruebas con LLM simulado, sin red ni costo (las 4 de PostgreSQL se omiten sin base) |
 | `make test-pg` | las mismas + integración real con PostgreSQL/pgvector (con `make run` arriba) |
 | `make eval` | evaluación sobre `golden.json` + casos extra con el modelo real (~US$0.04) |
 | `make ingest` | indexa `data/` (solo lo que cambió) |
@@ -43,7 +72,8 @@ solicitudes). Otros comandos (`make help`):
 | `make tunel` | enlace público temporal a la app local, con un túnel de Cloudflare (ver abajo) |
 
 API: `POST /api/preguntar {pregunta, thread_id}` · `GET|POST /api/documentos` · `POST /api/reindexar` ·
-`GET /api/aprobaciones` · `POST /api/aprobaciones/{id}/resolver` · `GET /api/trazas/{request_id}` · documentación en `/docs`.
+`GET /api/aprobaciones` · `POST /api/aprobaciones/{id}/resolver` · `GET /api/trazas` · `GET /api/trazas/{request_id}` ·
+documentación en `/docs`.
 
 ### Compartir un enlace
 
@@ -255,8 +285,9 @@ Con la tarifa de 2027, el costo por pregunta pasaría de ~US$0.005 a ~US$0.010.
 
 ### Trazas (requisito 9)
 
-Cada solicitud escribe una línea JSON en `logs/trazas.jsonl`, también disponible en `GET /api/trazas/{request_id}` y en el
-botón "Ver traza" de la interfaz. Contiene:
+Cada solicitud escribe una línea JSON en `logs/trazas.jsonl`. `GET /api/trazas` resume las últimas y
+`GET /api/trazas/{request_id}` devuelve una completa. En la interfaz, *Panel › Actividad* las lista con su costo, tokens y
+latencia, y "Ver detalle →" en cada respuesta del chat abre la traza desglosada. Contiene:
 
 - el **plan** (y si salió del LLM o de las reglas);
 - la **versión y el hash de cada prompt**;
@@ -369,7 +400,7 @@ como fallida una aprobación correcta. Se corrigió antes de comparar.
 ## Pruebas
 
 ```bash
-make test        # 59 pruebas, LLM simulado (tests/fakes.py), < 2 s
+make test        # 60 pruebas, LLM simulado (tests/fakes.py), < 2 s
 make test-pg     # + 4 de integración con PostgreSQL/pgvector
 ```
 
@@ -517,15 +548,15 @@ modelo real y el ensayo con documentos nuevos descritos arriba.
 
 | # | Requisito | Dónde | Cómo se demuestra |
 |---|---|---|---|
-| 1 | Ingesta por cláusula/numeral con metadata | `app/ingesta/` | `test_ingesta.py`; panel "Documentos indexados" |
+| 1 | Ingesta por cláusula/numeral con metadata | `app/ingesta/` | `test_ingesta.py`; Panel › Documentos |
 | 2 | Embeddings y búsqueda semántica (+ híbrida) | `app/recuperacion/`, `app/almacen/postgres.py` | puntajes en la traza; `test_postgres.py` |
 | 3 | Nunca usa POL-02-v1 | `app/ingesta/vigencia.py` + filtro en la consulta | G3; `test_politica_derogada_nunca_llega_al_modelo` |
 | 4 | Contexto con presupuesto explícito | `app/contexto.py` | traza `contexto.excluidas`; `PRESUPUESTO_CONTEXTO_TOKENS=700` |
 | 5 | Salida estructurada validada | `app/esquemas.py`, `app/guardrails.py` | tarjetas de hallazgo; `test_guardrails.py` |
 | 6 | `consultar_proveedor(rfc)` con esquema, validación y timeout | `app/herramientas/` | G4; `test_herramientas.py` |
-| 7 | `aprobar_contrato` crea solicitud pendiente | `app/grafo/nodos.py`, `app/servicio.py` | G5; panel "Autorización humana" |
+| 7 | `aprobar_contrato` crea solicitud pendiente | `app/grafo/nodos.py`, `app/servicio.py` | G5; Panel › Aprobaciones |
 | 8 | Memoria de conversación | checkpointer + `contratos_en_foco` | X1; "¿y el de Grupo Kálida?" |
-| 9 | Trazas por solicitud | `app/observabilidad.py` | `logs/trazas.jsonl`; "Ver traza" |
+| 9 | Trazas por solicitud | `app/observabilidad.py` | `logs/trazas.jsonl`; Panel › Actividad y detalle |
 | 10 | Evaluación automática con métricas | `evals/` | `make eval` |
 | — | Errores y timeouts del LLM sin colgarse | `app/llm.py`, `respuesta_degradada` | `test_grafo.py`; CI sin llave |
 | — | Fuentes en cada respuesta | `RespuestaFinal.fuentes` | "Fuentes" en la interfaz |
@@ -535,7 +566,7 @@ modelo real y el ensayo con documentos nuevos descritos arriba.
 | + | Modelo configurable con respaldo | `.env`, `config/modelos.yaml` | `test_modelo_de_respaldo_si_el_principal_falla` |
 | + | Prompts versionados en la traza | `prompts/` | `traza.prompts` |
 | + | Herramientas declarativas | `app/herramientas/registro.py` | `test_agregar_herramienta_no_toca_el_agente` |
-| + | Interfaz | FastAPI + React + CLI | `make run` |
+| + | Interfaz | FastAPI + React (chat y panel) + CLI | `make run` |
 | ☐ | `docker compose up` / `make run`, `.env.example` | raíz | CI `tests.yml` (job docker) |
 | ☐ | Pruebas de la herramienta y del validador de citas | `tests/` | `make test`, CI |
 

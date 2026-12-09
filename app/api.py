@@ -7,6 +7,7 @@ Endpoints:
   POST /api/reindexar                     re-escanea data/ y reindexa solo lo que cambió
   GET  /api/aprobaciones?estado=pendiente solicitudes de autorización humana
   POST /api/aprobaciones/{id}/resolver    un humano aprueba o rechaza (única vía de ejecución)
+  GET  /api/trazas?limite=&thread_id=     resumen de las últimas solicitudes (costo, tokens, latencia)
   GET  /api/trazas/{request_id}           traza completa de una solicitud
   GET  /api/salud
 
@@ -22,7 +23,7 @@ import secrets
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -140,6 +141,10 @@ def crear_app(servicio: Servicio | None = None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
         return s.model_dump(mode="json")
+
+    @app.get("/api/trazas")
+    def trazas(request: Request, limite: int = Query(200, ge=1, le=1000), thread_id: str | None = None) -> list[dict]:
+        return svc(request).trazas(limite, thread_id)
 
     @app.get("/api/trazas/{request_id}")
     def traza(request_id: str, request: Request) -> dict:

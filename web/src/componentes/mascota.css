@@ -1,0 +1,329 @@
+/* ------------------------------------------------------------------ Rombo, la mascota
+   Inspirada en la cara del agente de manuales (ojos verticales, sonrisa, flotar, seguir el puntero),
+   con cuerpo propio: un cuadrado redondeado girado 45° y estirado en vertical. --t escala todo. */
+.mascota {
+  --t: 1;
+  --mx: 0;
+  --my: 0;
+  --cara: #1d1b3a;
+  position: relative;
+  width: calc(240px * var(--t));
+  height: calc(280px * var(--t));
+  flex: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mascota-flota {
+  position: absolute;
+  inset: 0;
+  animation: rombo-flotar 6s ease-in-out infinite;
+}
+
+.mascota-figura {
+  position: absolute;
+  inset: 0;
+  transform: perspective(900px) rotateX(calc(var(--my) * -10deg)) rotateY(calc(var(--mx) * 14deg));
+  transform-style: preserve-3d;
+  transition: transform 0.3s ease-out;
+}
+
+.mascota-cuerpo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(170px * var(--t));
+  height: calc(170px * var(--t));
+  margin: calc(-85px * var(--t)) 0 0 calc(-85px * var(--t));
+  border-radius: 26%;
+  transform: scaleY(1.12) rotate(45deg);
+  background: radial-gradient(circle at 26% 26%, #ffffff 0%, #f3f1fe 40%, #dcd8f5 100%);
+  /* sombras en coordenadas del cuadrado: (−x, −y) cae abajo en pantalla; (x, y) cae a la izquierda-abajo */
+  box-shadow:
+    inset calc(-13px * var(--t)) calc(-13px * var(--t)) calc(36px * var(--t)) rgba(79, 70, 229, 0.16),
+    inset calc(7px * var(--t)) calc(7px * var(--t)) calc(16px * var(--t)) rgba(255, 255, 255, 0.95),
+    calc(16px * var(--t)) calc(16px * var(--t)) calc(46px * var(--t)) rgba(79, 70, 229, 0.18),
+    0 0 0 1px rgba(255, 255, 255, 0.7);
+  transition: box-shadow 0.4s ease;
+}
+/* brillo de gema en la faceta superior */
+.mascota-cuerpo::after {
+  content: "";
+  position: absolute;
+  inset: 9%;
+  border-radius: 24%;
+  background: radial-gradient(circle at 22% 22%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 42%);
+  pointer-events: none;
+}
+
+.mascota-cara {
+  position: absolute;
+  left: calc(50% - 60px * var(--t));
+  top: calc(50% - 34px * var(--t));
+  width: calc(120px * var(--t));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateZ(calc(30px * var(--t)));
+}
+
+.mascota-ojos {
+  display: flex;
+  gap: calc(40px * var(--t));
+  transform: translate(calc(var(--mx) * 9px * var(--t)), calc(var(--my) * 7px * var(--t)));
+  transition: transform 0.25s ease-out;
+}
+
+.mascota-ojo {
+  display: block;
+  width: calc(17px * var(--t));
+  height: calc(28px * var(--t));
+  border-radius: calc(9px * var(--t));
+  background: var(--cara);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mascota-boca {
+  display: block;
+  margin-top: calc(15px * var(--t));
+  width: calc(26px * var(--t));
+  height: calc(11px * var(--t));
+  border: calc(3.5px * var(--t)) solid var(--cara);
+  border-top: 0;
+  border-radius: 0 0 calc(14px * var(--t)) calc(14px * var(--t));
+  transform: translate(calc(var(--mx) * 6px * var(--t)), calc(var(--my) * 5px * var(--t)));
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mascota-mejillas {
+  position: absolute;
+  top: calc(31px * var(--t));
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 calc(3px * var(--t));
+  pointer-events: none;
+}
+.mascota-mejillas i {
+  width: calc(22px * var(--t));
+  height: calc(10px * var(--t));
+  border-radius: 50%;
+  background: rgba(236, 72, 153, 0.15);
+  filter: blur(1px);
+  transition: background 0.3s ease;
+}
+
+.mascota-sombra {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: calc(124px * var(--t));
+  height: calc(16px * var(--t));
+  margin-left: calc(-62px * var(--t));
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(49, 46, 129, 0.24), rgba(49, 46, 129, 0));
+  animation: rombo-sombra 6s ease-in-out infinite;
+}
+
+/* escáner: una línea que recorre el rombo mientras el agente "lee" */
+.mascota-escaner {
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(50% 11%, 90% 50%, 50% 89%, 10% 50%);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+.mascota-escaner::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18%;
+  height: calc(3px * var(--t));
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0), rgba(99, 102, 241, 0.6), rgba(168, 85, 247, 0.6), rgba(168, 85, 247, 0));
+  box-shadow: 0 0 calc(14px * var(--t)) rgba(99, 102, 241, 0.55);
+  animation: rombo-escanear 1.6s ease-in-out infinite alternate;
+}
+
+.mascota-aviso {
+  position: absolute;
+  top: calc(16px * var(--t));
+  right: calc(34px * var(--t));
+  width: calc(36px * var(--t));
+  height: calc(36px * var(--t));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #fbb315;
+  color: #1f2233;
+  font-weight: 700;
+  font-size: calc(21px * var(--t));
+  box-shadow: 0 6px 18px rgba(251, 179, 21, 0.45);
+  transform: scale(0);
+  transition: transform 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.mascota-zzz {
+  position: absolute;
+  top: calc(26px * var(--t));
+  right: calc(46px * var(--t));
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.mascota-zzz i {
+  position: absolute;
+  font-style: normal;
+  font-weight: 600;
+  font-size: calc(19px * var(--t));
+  color: #7c6cf0;
+  opacity: 0;
+  animation: rombo-zeta 3s ease-in infinite;
+}
+.mascota-zzz i:nth-child(2) { animation-delay: 1s; }
+.mascota-zzz i:nth-child(3) { animation-delay: 2s; }
+
+/* ------------------------------------------------------------------ gestos en espera */
+.mascota.parpadeo .mascota-ojo { transform: scaleY(0.1); }
+.mascota.mira-izq .mascota-ojos { transform: translateX(calc(-11px * var(--t))); }
+.mascota.mira-der .mascota-ojos { transform: translateX(calc(11px * var(--t))); }
+.mascota.tararea .mascota-boca {
+  width: calc(20px * var(--t));
+  height: calc(5px * var(--t));
+  border: 0;
+  border-radius: 99px;
+  background: var(--cara);
+}
+
+/* ------------------------------------------------------------------ pensando: lee el contrato */
+.m-pensando .mascota-flota { animation: rombo-leer 2.4s ease-in-out infinite; }
+.m-pensando .mascota-escaner { opacity: 1; }
+.m-pensando .mascota-ojos { animation: rombo-ojos-leen 1.25s ease-in-out infinite; }
+.m-pensando .mascota-ojo {
+  width: calc(15px * var(--t));
+  height: calc(15px * var(--t));
+  border-radius: 50%;
+}
+.m-pensando .mascota-boca {
+  width: calc(16px * var(--t));
+  height: calc(5px * var(--t));
+  border: 0;
+  border-radius: 99px;
+  background: var(--cara);
+  transform: translateX(calc(5px * var(--t)));
+}
+
+/* ------------------------------------------------------------------ contenta (y al girar) */
+.m-contenta .mascota-ojo,
+.m-girando .mascota-ojo {
+  width: calc(20px * var(--t));
+  height: calc(11px * var(--t));
+  background: transparent;
+  border: calc(4px * var(--t)) solid var(--cara);
+  border-bottom: 0;
+  border-radius: calc(12px * var(--t)) calc(12px * var(--t)) 0 0;
+  margin-top: calc(8px * var(--t));
+}
+.m-contenta .mascota-boca,
+.m-girando .mascota-boca {
+  width: calc(30px * var(--t));
+  height: calc(14px * var(--t));
+  border: 0;
+  border-radius: 0 0 calc(16px * var(--t)) calc(16px * var(--t));
+  background: var(--cara);
+}
+.m-contenta .mascota-mejillas i,
+.m-girando .mascota-mejillas i { background: rgba(236, 72, 153, 0.32); }
+.m-contenta .mascota-flota { animation: rombo-brinco 0.9s cubic-bezier(0.3, 1.5, 0.5, 1) 1, rombo-flotar 6s ease-in-out 0.9s infinite; }
+.m-girando .mascota-cuerpo { animation: rombo-giro 0.9s cubic-bezier(0.5, 0, 0.3, 1.25); }
+
+/* ------------------------------------------------------------------ alerta (inyección, error) */
+.m-alerta .mascota-ojo {
+  width: calc(21px * var(--t));
+  height: calc(21px * var(--t));
+  border-radius: 50%;
+}
+.m-alerta .mascota-boca {
+  width: calc(13px * var(--t));
+  height: calc(13px * var(--t));
+  border: calc(3.5px * var(--t)) solid var(--cara);
+  border-radius: 50%;
+}
+.m-alerta .mascota-cuerpo {
+  box-shadow:
+    inset calc(-13px * var(--t)) calc(-13px * var(--t)) calc(36px * var(--t)) rgba(241, 138, 89, 0.22),
+    inset calc(7px * var(--t)) calc(7px * var(--t)) calc(16px * var(--t)) rgba(255, 255, 255, 0.95),
+    calc(16px * var(--t)) calc(16px * var(--t)) calc(46px * var(--t)) rgba(241, 138, 89, 0.28),
+    0 0 0 calc(5px * var(--t)) rgba(251, 179, 21, 0.25);
+}
+.m-alerta .mascota-aviso { transform: scale(1); }
+.m-alerta .mascota-flota { animation: rombo-sacudida 0.45s ease-in-out 2, rombo-flotar 6s ease-in-out 0.9s infinite; }
+
+/* ------------------------------------------------------------------ dormida (sin actividad) */
+.m-dormida .mascota-ojo {
+  height: calc(4px * var(--t));
+  border-radius: 99px;
+  margin-top: calc(14px * var(--t));
+}
+.m-dormida .mascota-boca {
+  width: calc(10px * var(--t));
+  height: calc(10px * var(--t));
+  border: calc(3px * var(--t)) solid var(--cara);
+  border-radius: 50%;
+}
+.m-dormida .mascota-flota { animation-duration: 9s; }
+.m-dormida .mascota-zzz { opacity: 1; }
+
+/* ------------------------------------------------------------------ animaciones */
+@keyframes rombo-flotar {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(calc(-14px * var(--t))); }
+}
+@keyframes rombo-sombra {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.82); opacity: 0.6; }
+}
+@keyframes rombo-leer {
+  0%, 100% { transform: rotate(-3deg) translateY(0); }
+  50% { transform: rotate(3deg) translateY(calc(-7px * var(--t))); }
+}
+@keyframes rombo-ojos-leen {
+  0% { transform: translate(calc(-10px * var(--t)), calc(3px * var(--t))); }
+  80% { transform: translate(calc(10px * var(--t)), calc(3px * var(--t))); }
+  100% { transform: translate(calc(-10px * var(--t)), calc(3px * var(--t))); }
+}
+@keyframes rombo-escanear {
+  from { top: 18%; }
+  to { top: 80%; }
+}
+@keyframes rombo-brinco {
+  0% { transform: translateY(0); }
+  35% { transform: translateY(calc(-24px * var(--t))) scale(1.03); }
+  70% { transform: translateY(0) scaleY(0.97); }
+  100% { transform: translateY(0); }
+}
+@keyframes rombo-giro {
+  from { transform: scaleY(1.12) rotate(45deg); }
+  to { transform: scaleY(1.12) rotate(405deg); }
+}
+@keyframes rombo-sacudida {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(calc(-7px * var(--t))) rotate(-2deg); }
+  40%, 80% { transform: translateX(calc(7px * var(--t))) rotate(2deg); }
+}
+@keyframes rombo-zeta {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.6); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(20px * var(--t)), calc(-44px * var(--t))) scale(1.15); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascota *,
+  .mascota *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+  .m-pensando .mascota-escaner::before { top: 48%; }
+}

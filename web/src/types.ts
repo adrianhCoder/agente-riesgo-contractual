@@ -141,3 +141,108 @@ export interface Salud {
   prompts: Record<string, string>;
   herramientas: string[];
 }
+
+// --------------------------------------------------------------------------- trazas (GET /api/trazas…)
+export interface ResumenTraza {
+  request_id: string;
+  thread_id: string;
+  fecha: string;
+  pregunta: string;
+  tipo: string | null;
+  contratos: string[];
+  totales: Metricas;
+  alertas: number;
+  errores: number;
+}
+
+export interface PasoTraza {
+  nodo: string;
+  duracion_ms?: number;
+  [dato: string]: unknown;
+}
+
+export interface LlamadaModelo {
+  nodo: string;
+  modelo: string;
+  proveedor?: string;
+  respaldo?: boolean;
+  tokens_entrada?: number;
+  tokens_salida?: number;
+  costo_usd?: number;
+  ok?: boolean;
+  latencia_ms?: number;
+  error?: string | null;
+}
+
+export interface ResultadoBusqueda {
+  chunk_id: string;
+  score_rrf?: number | null;
+  similitud?: number | null;
+  rank_vector?: number | null;
+  score_texto?: number | null;
+  rank_texto?: number | null;
+}
+
+export interface ConsultaBusqueda {
+  consulta: string;
+  texto?: string;
+  resultados: ResultadoBusqueda[];
+}
+
+export interface PiezaContexto {
+  id: string;
+  tipo: string;
+  tokens: number;
+  score?: number | null;
+  motivo?: string;
+}
+
+export interface ContextoTraza {
+  presupuesto_tokens?: number;
+  tokens_estimados?: number;
+  incluidas?: PiezaContexto[];
+  excluidas?: PiezaContexto[];
+  excluidas_por_vigencia?: { doc_id: string; motivo: string }[];
+}
+
+export interface ValidacionTraza {
+  propuestos?: number;
+  validos?: number;
+  rechazados?: { item: string; motivo: string }[];
+  correcciones?: string[];
+  tasa_verificable?: number | null;
+  propuesta?: {
+    hallazgos?: string[];
+    aprobaciones?: string[];
+    citas_politica?: string[];
+    observaciones?: string[];
+  };
+}
+
+export interface PlanTraza {
+  tipo?: string;
+  contrato_ids?: string[];
+  consulta?: string;
+  llamadas?: { herramienta: string; argumentos: Record<string, unknown>; origen: string }[];
+  origen?: string;
+  notas?: string[];
+}
+
+export interface Traza {
+  request_id: string;
+  thread_id: string;
+  fecha: string;
+  pregunta: string;
+  plan?: PlanTraza | null;
+  prompts?: Record<string, string>;
+  pasos?: PasoTraza[];
+  recuperacion?: ConsultaBusqueda[];
+  contexto?: ContextoTraza | null;
+  herramientas?: LlamadaHerramienta[];
+  llm?: LlamadaModelo[];
+  embeddings?: { modelo?: string; tokens_estimados?: number; costo_usd?: number } | null;
+  validacion?: ValidacionTraza[];
+  alertas?: AlertaSeguridad[];
+  errores?: string[];
+  totales?: Metricas;
+}
